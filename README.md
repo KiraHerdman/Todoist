@@ -1,6 +1,6 @@
 # Welcome to The Todoist
 
-Todoist is a To-Do manager in the vain of Micrsoft To-Do. This app has been optimised
+The Todoist is a To-Do manager in the vain of Micrsoft To-Do. This app has been optimised
 to work on Linux Mint Cinnamon Edition but should work on any Debian based Linux Systems.
 
 - Create tasks with notes and 3 files attached to task.
