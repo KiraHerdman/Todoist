@@ -1,6 +1,6 @@
 # The Todoist - Changelog.
 
-V1.2.1 (INTERNAL USE ONLY)
+V1.2.1 (INTERNAL USE ONLY) - Was internal but decided to release it.
 
 • Fixed a bug in the printing system where notes got jumbled up.
 
