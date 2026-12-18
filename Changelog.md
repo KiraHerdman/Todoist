@@ -1,0 +1,84 @@
+# The Todoist - Changelog.
+
+V1.2.1 (INTERNAL USE ONLY)
+
+• Fixed a bug in the printing system where notes got jumbled up.
+
+• Added the option to save to PDF from the print preview window.
+
+• Some more optimisation of the code.
+
+V1.2.0 (INTERNAL ONLY)
+
+• Re-worked the print engine so the results are better formatted. Applied the
+    same logic to the print preview and export to PDF options as well.
+    
+• Added an option to print directly from the print preview window.
+
+• Added the changelog into the help system.
+
+• The help system now uses markdown for better formatting.
+
+• Optimised the code.
+
+V1.1.4 (INTERNAL ONLY)
+
+• Fixed a bug in how The Todoest is compiled to a .deb file, which was slowing
+    down the program at startup and showing the busy cursor for about 10 seconds
+    after the program started.
+    
+• More documentation in the help system, mainly the full GPLv3 Licence text.
+
+V1.1.0 (INTERNAL ONLY)
+
+• Added an option to add 3 files, at no more than 2Mb each, to each task.
+    Also changed the main view to show if there are any files attached to a task
+    and show the number of files. If there are none it will show 0.
+
+V1.0.6 (INTERNAL ONLY)
+
+• Improved the help system to the 2 pane system instead one large wall of
+    text.
+    
+• Added more information into the help system.
+
+• Added the database info to the about dialog box.
+
+• Added icons to the folders.
+
+V1.0.0 (INTERNAL ONLY)
+
+• Renamed the app to the Todoist from its basic name.
+
+• Created the program icon.
+
+• Added the ability to have folders, and the user to create folders.
+
+• Added the ability to move the database to another location.
+
+• Added the ability to add notes (up to 5000 characters) to each task.
+
+• Added the ability to export and import CSV's.
+
+• Added the ability to make a backup and to restore the database.
+
+• Added the view options.
+
+• Added the Preferences Panel.
+
+• Added the right click menu to the main interface.
+
+• The app now remembers its position when closed.
+
+• Changed a lot of the code so it went from a single file to multiple files
+    to make it easier to maintain.
+
+V0.6 (INTERNAL ONLY)
+
+• Made a lot of tweaks to the interface.
+
+• Added the ability to Print.
+
+V0.3.0 (INTERNAL ONLY)
+
+• Very basic concept release - was my first ever attempt at a Python program.
