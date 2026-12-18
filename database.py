@@ -1,0 +1,335 @@
+# The Todoist - SQLite database layer
+# Copyright (C) 2026 Kira Herdman
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import os
+import sqlite3
+
+from config_utils import (
+    DATE_FORMAT,
+    MAX_ATTACHMENTS_PER_TASK,
+    MAX_ATTACHMENT_BYTES,
+    get_default_icon_for_folder,
+    is_flatpak,
+    normalize_date_str,
+    parse_display_or_iso_date,
+)
+
+DEFAULT_PREFERENCES = {
+    "startup_folder_state": "open",
+    "default_folder_view": "All",
+    "default_sort_by": "date",
+    "show_startup_alert": True,
+}
+
+
+class TodoDatabase:
+    def __init__(self, db_path):
+        self.db_path = os.path.abspath(db_path)
+        self.conn = None
+        self.cursor = None
+        self._journal_mode = "DELETE"
+
+    def connect(self):
+        parent_dir = os.path.dirname(self.db_path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.row_factory = sqlite3.Row
+        self.cursor = self.conn.cursor()
+        self.cursor.execute("PRAGMA foreign_keys = ON")
+        desired_mode = "DELETE" if is_flatpak() else "WAL"
+        try:
+            self.cursor.execute(f"PRAGMA journal_mode = {desired_mode}")
+            row = self.cursor.fetchone()
+            self._journal_mode = str(row[0]).upper() if row and row[0] else desired_mode
+        except sqlite3.DatabaseError:
+            self._journal_mode = "DELETE"
+        self.cursor.execute("PRAGMA synchronous = NORMAL")
+
+    def initialize(self):
+        if not self.conn or not self.cursor:
+            self.connect()
+
+        self.cursor.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS folders (
+                name TEXT PRIMARY KEY
+            );
+
+            CREATE TABLE IF NOT EXISTS folder_states (
+                folder_name TEXT PRIMARY KEY,
+                is_open INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS folder_icons (
+                folder_name TEXT PRIMARY KEY,
+                icon TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS preferences (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                description TEXT NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                priority TEXT NOT NULL DEFAULT 'Medium',
+                due_date TEXT NOT NULL,
+                completed INTEGER NOT NULL DEFAULT 0,
+                folder TEXT NOT NULL DEFAULT 'General',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                more_info TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS task_attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_data BLOB NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_folder_order ON tasks(folder, sort_order, id);
+            CREATE INDEX IF NOT EXISTS idx_attachments_task_id ON task_attachments(task_id);
+            """
+        )
+
+        self._ensure_task_columns()
+        self._ensure_default_folders()
+        self._ensure_default_preferences()
+        self.migrate_dates_to_dd_mm_yyyy()
+        self.conn.commit()
+
+    def _ensure_task_columns(self):
+        self.cursor.execute("PRAGMA table_info(tasks)")
+        cols = {row["name"] for row in self.cursor.fetchall()}
+        if "more_info" not in cols:
+            self.cursor.execute("ALTER TABLE tasks ADD COLUMN more_info TEXT NOT NULL DEFAULT ''")
+        if "sort_order" not in cols:
+            self.cursor.execute("ALTER TABLE tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+
+    def _ensure_default_folders(self):
+        for fname in ("General", "Complete"):
+            self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (fname,))
+            self.cursor.execute("INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, 1)", (fname,))
+            self.cursor.execute(
+                "INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)",
+                (fname, get_default_icon_for_folder(fname)),
+            )
+
+    def _ensure_default_preferences(self):
+        for key, val in DEFAULT_PREFERENCES.items():
+            serialized = "1" if isinstance(val, bool) and val else ("0" if isinstance(val, bool) else str(val))
+            self.cursor.execute("INSERT OR IGNORE INTO preferences (key, value) VALUES (?, ?)", (key, serialized))
+
+    def migrate_dates_to_dd_mm_yyyy(self):
+        self.cursor.execute("SELECT id, due_date FROM tasks")
+        updates = []
+        for row in self.cursor.fetchall():
+            raw = row["due_date"]
+            if not raw:
+                continue
+            try:
+                normalized = normalize_date_str(raw)
+            except ValueError:
+                continue
+            if normalized != raw:
+                updates.append((normalized, row["id"]))
+        if updates:
+            self.cursor.executemany("UPDATE tasks SET due_date = ? WHERE id = ?", updates)
+
+    def load_preferences(self):
+        prefs = dict(DEFAULT_PREFERENCES)
+        self.cursor.execute("SELECT key, value FROM preferences")
+        for row in self.cursor.fetchall():
+            key = row["key"]
+            val = row["value"]
+            if key == "show_startup_alert":
+                prefs[key] = str(val).strip().lower() in ("1", "true", "yes", "on")
+            elif key == "startup_folder_state":
+                prefs[key] = val if val in ("open", "closed", "remember") else "open"
+            elif key == "default_sort_by":
+                prefs[key] = val if val in ("date", "progress") else "date"
+            elif key == "default_folder_view":
+                prefs[key] = val or "All"
+        return prefs
+
+    def save_preferences(self, prefs):
+        merged = dict(DEFAULT_PREFERENCES)
+        merged.update(prefs or {})
+        rows = [
+            (
+                "startup_folder_state",
+                merged["startup_folder_state"] if merged["startup_folder_state"] in ("open", "closed", "remember") else "open",
+            ),
+            ("default_folder_view", merged.get("default_folder_view") or "All"),
+            (
+                "default_sort_by",
+                merged["default_sort_by"] if merged["default_sort_by"] in ("date", "progress") else "date",
+            ),
+            ("show_startup_alert", "1" if merged.get("show_startup_alert", True) else "0"),
+        ]
+        self.cursor.executemany(
+            """
+            INSERT INTO preferences (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            rows,
+        )
+        self.conn.commit()
+
+    def load_folders(self):
+        self.cursor.execute("SELECT name FROM folders")
+        names = [row["name"] for row in self.cursor.fetchall() if row["name"]]
+        ordered = []
+        for base in ("General",):
+            if base in names:
+                ordered.append(base)
+        for name in sorted(n for n in names if n not in ("General", "Complete")):
+            ordered.append(name)
+        if "Complete" in names or not ordered:
+            ordered.append("Complete")
+        return ordered
+
+    def ensure_folder(self, name, icon=None):
+        clean = (name or "").strip()
+        if not clean:
+            return "General"
+        chosen_icon = icon or get_default_icon_for_folder(clean)
+        self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (clean,))
+        self.cursor.execute("INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, 1)", (clean,))
+        self.cursor.execute("INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)", (clean, chosen_icon))
+        self.conn.commit()
+        return clean
+
+    def load_folder_icons(self):
+        self.cursor.execute("SELECT folder_name, icon FROM folder_icons")
+        return {row["folder_name"]: row["icon"] for row in self.cursor.fetchall() if row["folder_name"] and row["icon"]}
+
+    def set_folder_icon(self, folder_name, icon):
+        chosen_icon = (icon or "").strip() or get_default_icon_for_folder(folder_name)
+        self.cursor.execute(
+            """
+            INSERT INTO folder_icons (folder_name, icon) VALUES (?, ?)
+            ON CONFLICT(folder_name) DO UPDATE SET icon = excluded.icon
+            """,
+            (folder_name, chosen_icon),
+        )
+        self.conn.commit()
+        return chosen_icon
+
+    def load_folder_states(self):
+        self.cursor.execute("SELECT folder_name, is_open FROM folder_states")
+        return {row["folder_name"]: bool(row["is_open"]) for row in self.cursor.fetchall()}
+
+    def upsert_folder_state(self, folder_name, is_open):
+        if not self.cursor:
+            return
+        self.cursor.execute(
+            """
+            INSERT INTO folder_states (folder_name, is_open) VALUES (?, ?)
+            ON CONFLICT(folder_name) DO UPDATE SET is_open = excluded.is_open
+            """,
+            (folder_name, 1 if is_open else 0),
+        )
+
+    def load_tasks(self, folder="All", search=None, sort_by="date"):
+        clauses = []
+        params = []
+        if folder and folder != "All":
+            clauses.append("folder = ?")
+            params.append(folder)
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append("(description LIKE ? OR more_info LIKE ? OR folder LIKE ?)")
+            params.extend([like, like, like])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT id, description, progress, priority, due_date, completed, folder, sort_order, more_info
+            FROM tasks
+            {where_sql}
+        """
+        self.cursor.execute(sql, params)
+        rows = [tuple(r) for r in self.cursor.fetchall()]
+
+        priority_rank = {"high": 0, "medium": 1, "low": 2}
+        if sort_by == "progress":
+            rows.sort(key=lambda r: (r[5], -int(r[2] or 0), priority_rank.get(str(r[3]).lower(), 1), r[7], r[0]))
+        elif sort_by == "priority":
+            rows.sort(key=lambda r: (r[5], priority_rank.get(str(r[3]).lower(), 1), r[7], r[0]))
+        else:
+            def date_key(r):
+                try:
+                    return (0, parse_display_or_iso_date(r[4]).toordinal())
+                except Exception:
+                    return (1, 0)
+
+            rows.sort(key=lambda r: (r[5], date_key(r), priority_rank.get(str(r[3]).lower(), 1), r[0]))
+        return rows
+
+    def get_attachment_counts(self):
+        self.cursor.execute("SELECT task_id, COUNT(*) AS cnt FROM task_attachments GROUP BY task_id")
+        return {int(row["task_id"]): int(row["cnt"]) for row in self.cursor.fetchall()}
+
+    def load_attachments(self, task_id):
+        self.cursor.execute(
+            "SELECT id, filename, file_size, file_data FROM task_attachments WHERE task_id = ? ORDER BY id ASC",
+            (int(task_id),),
+        )
+        return [
+            {
+                "id": row["id"],
+                "filename": row["filename"],
+                "file_size": int(row["file_size"]),
+                "file_data": bytes(row["file_data"]),
+            }
+            for row in self.cursor.fetchall()
+        ]
+
+    def save_attachments(self, task_id, attachments):
+        tid = int(task_id)
+        self.cursor.execute("SELECT 1 FROM tasks WHERE id = ?", (tid,))
+        if not self.cursor.fetchone():
+            raise ValueError(f"Cannot save attachments: task {tid} does not exist.")
+
+        trimmed = list(attachments or [])[:MAX_ATTACHMENTS_PER_TASK]
+        self.cursor.execute("DELETE FROM task_attachments WHERE task_id = ?", (tid,))
+
+        rows = []
+        for att in trimmed:
+            data = bytes(att.get("file_data") or b"")
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                raise ValueError(f"Attachment '{att.get('filename', 'file')}' exceeds maximum size.")
+            filename = os.path.basename(str(att.get("filename") or "attachment.bin"))
+            rows.append((tid, filename, len(data), sqlite3.Binary(data)))
+
+        if rows:
+            self.cursor.executemany(
+                "INSERT INTO task_attachments (task_id, filename, file_size, file_data) VALUES (?, ?, ?, ?)",
+                rows,
+            )
+
+    def close(self):
+        if self.conn:
+            try:
+                self.conn.close()
+            except sqlite3.Error:
+                pass
+            finally:
+                self.conn = None
+                self.cursor = None
+
+    def cleanup_and_close(self):
+        if self.conn and self.cursor:
+            try:
+                self.conn.commit()
+                if self._journal_mode == "WAL":
+                    self.cursor.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+        self.close()
