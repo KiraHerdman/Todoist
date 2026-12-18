@@ -4,12 +4,12 @@ Todoist is a To-Do manager in the vain of Micrsoft To-Do. This app has been opti
 to work on Linux Mint Cinnamon Edition but should work on any Debian based Linux Systems.
 
 - Create tasks with notes and 3 files attached to task.
-- Custom folders with icons
-- Print Preview with the option to either print to a printer or save to PDF
-- Import and Export to CVS
-- Backup and Restore the database
-- Sort by Due Date or Progress
-- View only one folder or all folders
+- Custom folders with icons.
+- Print Preview with the option to either print to a printer or save to PDF.
+- Import and Export to CVS.
+- Backup and Restore the database.
+- Sort by Due Date or Progress.
+- View only one folder or all folders.
 - Extensive help system.
 
 I have provided a .deb and a Flatpak for easy install.
