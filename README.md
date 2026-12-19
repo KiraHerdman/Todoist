@@ -16,10 +16,10 @@ I have provided a .deb and a Flatpak for easy install.
 
 *The .deb version has been tested on the following distros*
 
- • Linux Mint 27 Cinnamon
- • Debian 13 XFCE
- • Ubuntu 26.04 LTS
- • Zorin OS 18.2 Core
+- Linux Mint 27 Cinnamon
+- Debian 13 XFCE
+- Ubuntu 26.04 LTS
+- Zorin OS 18.2 Core
 
 The Flatpak version has not been tested as much as the .deb version has.
 
