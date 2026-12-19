@@ -1,5 +1,9 @@
 # The Todoist - Changelog.
 
+V1.2.2
+
+• Fixed a bug when you created a new folder you chouldnt choose a custom icon for it.
+
 V1.2.1 (INTERNAL USE ONLY) - Was internal but decided to release it.
 
 • Fixed a bug in the printing system where notes got jumbled up.
