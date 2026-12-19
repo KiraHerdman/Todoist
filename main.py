@@ -58,7 +58,6 @@ from config_utils import (
 from database import TodoDatabase
 from dialogs import (
     AboutDialog,
-    CompactInputDialog,
     FirstBootSetupDialog,
     FolderEditorDialog,
     PreferencesDialog,
@@ -968,20 +967,17 @@ class TodoManagerApp:
         win.wait_window()
 
     def create_folder(self):
-        dlg = CompactInputDialog(
+        dlg = FolderEditorDialog(
             self.root,
-            "New Folder",
-            f"Enter folder name (max {MAX_FOLDER_NAME_LEN} chars):",
-            max_length=MAX_FOLDER_NAME_LEN,
+            self.folders,
+            lambda _f: get_default_icon_for_folder(None),
+            mode="create",
         )
-        if dlg.result is None:
+        if not dlg.result:
             return
-        name, err = validate_folder_name(dlg.result)
-        if err:
-            messagebox.showwarning("Invalid Folder", err)
-            return
+        name, icon = dlg.result
         try:
-            self.db.ensure_folder(name, get_default_icon_for_folder(name))
+            self.db.ensure_folder(name, icon)
             self.folders = self.db.load_folders()
             self.folder_icons = self.db.load_folder_icons()
             self.folder_open_state.setdefault(name, True)
@@ -1116,6 +1112,11 @@ class TodoManagerApp:
         except TypeError:
             return TaskDialog(**kwargs)
 
+    def _ensure_folder_with_icon(self, name, icon=None):
+        result = self.db.ensure_folder(name, icon or get_default_icon_for_folder(name))
+        self.folder_icons = self.db.load_folder_icons()
+        return result
+
     def new_task(self, preselected_folder=None):
         default_folder = preselected_folder or (self.active_folder if self.active_folder != "All" else "General")
         dlg = self._open_task_dialog(
@@ -1123,7 +1124,7 @@ class TodoManagerApp:
             title="New Task",
             folders=self.folders,
             default_folder=default_folder,
-            on_add_folder=self.db.ensure_folder,
+            on_add_folder=self._ensure_folder_with_icon,
         )
         if not dlg.result:
             return
@@ -1151,6 +1152,7 @@ class TodoManagerApp:
             self.db.save_attachments(self.cursor.lastrowid, dlg.result.get("attachments"))
             self.conn.commit()
             self.folders = self.db.load_folders()
+            self.folder_icons = self.db.load_folder_icons()
             self._refresh_tasks_and_ui()
         except Exception as e:
             self._safe_rollback()
@@ -1185,7 +1187,7 @@ class TodoManagerApp:
             title="Edit Task",
             folders=self.folders,
             initial_data=initial,
-            on_add_folder=self.db.ensure_folder,
+            on_add_folder=self._ensure_folder_with_icon,
             initial_attachments=self.db.load_attachments(task_id),
         )
         if not dlg.result:
@@ -1213,6 +1215,7 @@ class TodoManagerApp:
             self.db.save_attachments(task_id, dlg.result.get("attachments"))
             self.conn.commit()
             self.folders = self.db.load_folders()
+            self.folder_icons = self.db.load_folder_icons()
             self._refresh_tasks_and_ui()
         except Exception as e:
             self._safe_rollback()
@@ -1242,10 +1245,35 @@ class TodoManagerApp:
             self._delete_task_by_id(int(iid.split("task::", 1)[1]), self.tree.item(iid, "text"))
 
     def search_tasks(self):
-        dlg = CompactInputDialog(self.root, "Search Tasks", "Enter search term:", self.active_search or "")
-        if dlg.result is None:
+        win = tk.Toplevel(self.root)
+        win.title("Search Tasks")
+        win.resizable(False, False)
+        result = {"value": None}
+
+        frame = ttk.Frame(win, padding=14)
+        frame.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frame, text="Enter search term:", font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(0, 6))
+        var = tk.StringVar(value=self.active_search or "")
+        entry = ttk.Entry(frame, textvariable=var, font=DIALOG_FONT, width=42)
+        entry.pack(fill=tk.X, pady=(0, 12))
+        entry.focus_set()
+
+        def submit():
+            result["value"] = var.get()
+            win.destroy()
+
+        btns = ttk.Frame(frame)
+        btns.pack(anchor=tk.E)
+        ttk.Button(btns, text="OK", command=submit, width=9).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(btns, text="Cancel", command=win.destroy, width=9).pack(side=tk.LEFT)
+        win.bind("<Return>", lambda _e: submit())
+        win.bind("<Escape>", lambda _e: win.destroy())
+        make_modal(win, self.root)
+        win.wait_window()
+
+        if result["value"] is None:
             return
-        self.active_search = dlg.result.strip() or None
+        self.active_search = result["value"].strip() or None
         self._refresh_tasks_and_ui()
 
     def reset_view(self):

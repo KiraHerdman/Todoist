@@ -178,6 +178,10 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 [Change Log]
 # Change Log
 
+*V1.2.2*
+
+ • Fixed a bug when you created a new folder you chouldnt choose a custom icon for it.
+
 *V1.2.1 (INTERNAL USE ONLY)*
 
   • Fixed a bug in the printing system where notes got jumbled up.

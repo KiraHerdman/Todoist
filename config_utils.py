@@ -15,7 +15,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 APP_NAME = "The Todoist"
-APP_VERSION = "v1.2.1"
+APP_VERSION = "v1.2.2"
 APP_TITLE_FULL = f"{APP_NAME} {APP_VERSION}"
 DEFAULT_GEOMETRY = "1420x660+100+50"
 

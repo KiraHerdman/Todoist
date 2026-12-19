@@ -223,65 +223,6 @@ class StartupAttentionDialog(tk.Toplevel):
         self.wait_window()
 
 
-class CompactInputDialog(tk.Toplevel):
-    def __init__(self, parent, title, prompt, initial_value="", max_length=None):
-        super().__init__(parent)
-        self.title(title)
-        self.resizable(False, False)
-        self.result = None
-        self.max_length = max_length
-        self._updating_text = False
-
-        frame = ttk.Frame(self, padding=14)
-        frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame, text=title, font=DIALOG_HEADING_FONT).pack(anchor=tk.W, pady=(0, 6))
-        ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(frame, text=prompt, font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(0, 6))
-
-        start_val = initial_value[:max_length] if max_length else initial_value
-        self.var = tk.StringVar(value=start_val)
-        if max_length:
-            self.var.trace_add("write", self._enforce_max_length)
-
-        entry = ttk.Entry(frame, textvariable=self.var, font=DIALOG_FONT, width=42)
-        entry.pack(fill=tk.X, pady=(0, 4))
-        entry.focus_set()
-
-        if max_length:
-            self.count_var = tk.StringVar(value=f"{len(start_val)}/{max_length}")
-            ttk.Label(frame, textvariable=self.count_var, font=SMALL_FONT).pack(anchor=tk.E, pady=(0, 8))
-        else:
-            ttk.Frame(frame, height=6).pack()
-
-        btns = ttk.Frame(frame)
-        btns.pack(anchor=tk.E)
-        ttk.Button(btns, text="OK", command=self._on_ok, width=9).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(btns, text="Cancel", command=self.destroy, width=9).pack(side=tk.LEFT)
-
-        self.bind("<Return>", lambda _e: self._on_ok())
-        self.bind("<Escape>", lambda _e: self.destroy())
-        make_modal(self, parent)
-        self.wait_window()
-
-    def _enforce_max_length(self, *_args):
-        if self._updating_text:
-            return
-        val = self.var.get()
-        if len(val) > self.max_length:
-            self._updating_text = True
-            try:
-                val = val[: self.max_length]
-                self.var.set(val)
-            finally:
-                self._updating_text = False
-        if hasattr(self, "count_var"):
-            self.count_var.set(f"{len(val)}/{self.max_length}")
-
-    def _on_ok(self):
-        self.result = self.var.get()
-        self.destroy()
-
-
 class ScopeSelectionDialog(tk.Toplevel):
     def __init__(self, parent, title, heading, all_label, folder_label, folders, action_buttons):
         super().__init__(parent)
@@ -864,41 +805,50 @@ class AboutDialog(tk.Toplevel):
 
 
 class FolderEditorDialog(tk.Toplevel):
-    def __init__(self, parent, folders, get_icon_fn, preselected_folder=None):
+    def __init__(self, parent, folders, get_icon_fn, preselected_folder=None, mode="edit"):
         super().__init__(parent)
-        self.title("Edit Folder")
+        self.mode = mode if mode in ("edit", "create") else "edit"
+        is_create = self.mode == "create"
+        heading = "New Folder" if is_create else "Edit Folder"
+        self.title(heading)
         self.resizable(False, False)
         self.result = None
         self._updating_name = False
 
         frame = ttk.Frame(self, padding=14)
         frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame, text="Edit Folder", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 6))
+        ttk.Label(frame, text=heading, font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 6))
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(frame, text="Select a folder:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
 
         self.folders = list(folders)
-        self.listbox = tk.Listbox(
-            frame, font=DIALOG_FONT, width=40, height=min(8, max(3, len(self.folders))), exportselection=False
-        )
-        for f in self.folders:
-            self.listbox.insert(tk.END, f"{get_icon_fn(f)}  {f}")
+        start_idx = 0
+        if not is_create:
+            ttk.Label(frame, text="Select a folder:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
+            self.listbox = tk.Listbox(
+                frame, font=DIALOG_FONT, width=40, height=min(8, max(3, len(self.folders))), exportselection=False
+            )
+            for f in self.folders:
+                self.listbox.insert(tk.END, f"{get_icon_fn(f)}  {f}")
 
-        start_idx = self.folders.index(preselected_folder) if preselected_folder in self.folders else 0
-        self.listbox.selection_set(start_idx)
-        self.listbox.pack(fill=tk.X, pady=(0, 10))
+            start_idx = self.folders.index(preselected_folder) if preselected_folder in self.folders else 0
+            self.listbox.selection_set(start_idx)
+            self.listbox.pack(fill=tk.X, pady=(0, 10))
+        else:
+            self.listbox = None
 
         ttk.Label(
             frame, text=f"Folder name (max {MAX_FOLDER_NAME_LEN} chars):", font=DIALOG_BOLD_FONT, anchor=tk.W
         ).pack(anchor=tk.W, pady=(0, 4))
-        self.name_var = tk.StringVar(value=self.folders[start_idx][:MAX_FOLDER_NAME_LEN])
-        ttk.Entry(frame, textvariable=self.name_var, font=DIALOG_FONT, width=40).pack(fill=tk.X, pady=(0, 10))
+        initial_name = "" if is_create else self.folders[start_idx][:MAX_FOLDER_NAME_LEN]
+        self.name_var = tk.StringVar(value=initial_name)
+        name_entry = ttk.Entry(frame, textvariable=self.name_var, font=DIALOG_FONT, width=40)
+        name_entry.pack(fill=tk.X, pady=(0, 10))
 
         ttk.Label(frame, text="Folder icon:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         icon_row = ttk.Frame(frame)
         icon_row.pack(fill=tk.X, pady=(0, 10))
 
-        start_icon = get_icon_fn(self.folders[start_idx])
+        start_icon = get_icon_fn(None) if is_create else get_icon_fn(self.folders[start_idx])
         choices = list(FOLDER_ICON_CHOICES)
         if start_icon not in choices:
             choices.insert(0, start_icon)
@@ -908,18 +858,21 @@ class FolderEditorDialog(tk.Toplevel):
         )
         self.icon_combo.pack(side=tk.LEFT, padx=(0, 10))
 
-        self.preview_var = tk.StringVar(value=f"{self.icon_var.get()} {self.name_var.get()}")
+        self.preview_var = tk.StringVar(value=f"{self.icon_var.get()} {self.name_var.get().strip()}")
         ttk.Label(icon_row, textvariable=self.preview_var, font=DIALOG_BOLD_FONT).pack(side=tk.LEFT)
 
         self.name_var.trace_add("write", self._on_change)
         self.icon_var.trace_add("write", self._on_change)
-        self.listbox.bind("<<ListboxSelect>>", lambda _e: self._on_select(get_icon_fn))
+        if self.listbox is not None:
+            self.listbox.bind("<<ListboxSelect>>", lambda _e: self._on_select(get_icon_fn))
 
         btns = ttk.Frame(frame)
         btns.pack(anchor=tk.E)
         ttk.Button(btns, text="Save", command=self._on_save, width=9).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(btns, text="Cancel", command=self.destroy, width=9).pack(side=tk.LEFT)
 
+        if is_create:
+            name_entry.focus_set()
         self.bind("<Return>", lambda _e: self._on_save())
         self.bind("<Escape>", lambda _e: self.destroy())
         make_modal(self, parent)
@@ -939,6 +892,8 @@ class FolderEditorDialog(tk.Toplevel):
         self.preview_var.set(f"{self.icon_var.get()} {val.strip()}")
 
     def _on_select(self, get_icon_fn):
+        if self.listbox is None:
+            return
         sel = self.listbox.curselection()
         if not sel:
             return
@@ -952,11 +907,6 @@ class FolderEditorDialog(tk.Toplevel):
         self.icon_var.set(ficon)
 
     def _on_save(self):
-        sel = self.listbox.curselection()
-        if not sel:
-            messagebox.showwarning("No Selection", "Please select a folder from the list.", parent=self)
-            return
-        old_name = self.folders[sel[0]]
         new_name, err = validate_folder_name(self.name_var.get())
         if err:
             messagebox.showwarning("Invalid Folder", err, parent=self)
@@ -966,7 +916,19 @@ class FolderEditorDialog(tk.Toplevel):
                 "Protected Name", "'General' and 'Complete' are reserved system folders.", parent=self
             )
             return
-        self.result = (old_name, new_name, self.icon_var.get().strip() or get_default_icon_for_folder(new_name))
+        chosen_icon = self.icon_var.get().strip() or get_default_icon_for_folder(new_name)
+
+        if self.mode == "create":
+            self.result = (new_name, chosen_icon)
+            self.destroy()
+            return
+
+        sel = self.listbox.curselection() if self.listbox is not None else ()
+        if not sel:
+            messagebox.showwarning("No Selection", "Please select a folder from the list.", parent=self)
+            return
+        old_name = self.folders[sel[0]]
+        self.result = (old_name, new_name, chosen_icon)
         self.destroy()
 
 
@@ -1341,17 +1303,20 @@ class TaskDialog(tk.Toplevel):
             self._updating_more_info = False
 
     def _add_folder_inline(self):
-        dlg = CompactInputDialog(
-            self, "New Folder", f"Enter new folder name (max {MAX_FOLDER_NAME_LEN} chars):", max_length=MAX_FOLDER_NAME_LEN
+        dlg = FolderEditorDialog(
+            self,
+            self.folder_combo["values"],
+            lambda _f: get_default_icon_for_folder(None),
+            mode="create",
         )
-        if dlg.result is None:
+        if not dlg.result:
             return
-        name, err = validate_folder_name(dlg.result)
-        if err:
-            messagebox.showwarning("Invalid Folder", err, parent=self)
-            return
+        name, icon = dlg.result
         if self.on_add_folder:
-            self.on_add_folder(name)
+            try:
+                self.on_add_folder(name, icon)
+            except TypeError:
+                self.on_add_folder(name)
         vals = list(self.folder_combo["values"])
         if name not in vals:
             self.folder_combo["values"] = vals + [name]
