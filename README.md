@@ -27,4 +27,6 @@ To install the Flatpak simply copy the Flatpak to a directory on your computer a
 
 sudo flatpak install --system --reinstall --bundle -y ./Todoist.flatpak
 
-There should be a menu entry under Office. The Flatpak currently only works on X11. In V2.0, coming Monday, it will work with both X11 and Wayland.
+There should be a menu entry under Office.
+
+***The Flatpak currently only works on X11. In V2.0, coming Monday 21st Dec 2026, it will work with both X11 and Wayland.***
