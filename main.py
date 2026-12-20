@@ -19,33 +19,28 @@ from datetime import datetime, timedelta
 import os
 import shutil
 import sqlite3
-import subprocess
 import sys
-import tempfile
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+import traceback
 
 from config_utils import (
     APP_NAME,
     APP_TITLE_FULL,
-    DATE_FORMAT,
     DIALOG_BOLD_FONT,
     DIALOG_FONT,
     MAX_DESCRIPTION_LEN,
     MAX_FOLDER_NAME_LEN,
     MAX_MORE_INFO_LEN,
     SMALL_FONT,
-    apply_theme_to_widget,
     find_app_icon,
     get_data_dir,
     get_default_db_path,
     get_default_icon_for_folder,
     get_documents_dir,
-    get_theme_palette,
     install_messagebox_font_overrides,
     is_flatpak,
-    is_linux_mint_cinnamon,
     load_local_config,
     make_modal,
     normalize_date_str,
@@ -54,24 +49,32 @@ from config_utils import (
     show_sized_message,
     validate_folder_name,
 )
-
 from database import TodoDatabase
 from dialogs import (
     AboutDialog,
     FirstBootSetupDialog,
     FolderEditorDialog,
     PreferencesDialog,
-    PrintPreviewDialog,
     ScopeSelectionDialog,
     StartupAttentionDialog,
     StatusDialog,
     TaskDialog,
 )
 from help import HelpDialog
-from pdf_export import PdfFolderSection, PdfTaskItem, write_a4_pdf_sections
+from print_engine import PrintController
+from theme import (
+    apply_global_menu_palette,
+    apply_menu_theme,
+    apply_theme_to_widget,
+    configure_treeview_tags,
+    configure_treeview_theme,
+    detect_tk_scaling,
+    get_theme_palette,
+)
 
 
 class TodoManagerApp:
+    # Main application window managing folders, tasks, SQLite persistence, and UI actions.
     def __init__(self, root):
         self.root = root
         self.root.title(APP_TITLE_FULL)
@@ -102,6 +105,7 @@ class TodoManagerApp:
             "default_sort_by": "date",
             "show_startup_alert": True,
         }
+        self.print_controller = PrintController(self)
 
         self._prune_stale_flatpak_temps()
         db_path = self._resolve_startup_db(local_cfg)
@@ -119,6 +123,7 @@ class TodoManagerApp:
         return self.db.cursor if hasattr(self, "db") else None
 
     def _safe_rollback(self):
+        # Roll back uncommitted SQLite changes without masking secondary errors.
         if self.conn:
             try:
                 self.conn.rollback()
@@ -130,6 +135,7 @@ class TodoManagerApp:
             self.temp_files.append(path)
 
     def _prune_stale_flatpak_temps(self):
+        # Remove temporary attachment/print files older than 24 hours.
         if not is_flatpak():
             return
         cutoff = time.time() - (24 * 3600)
@@ -173,142 +179,127 @@ class TodoManagerApp:
 
     def _configure_styles(self):
         self.theme = get_theme_palette(self.root)
-        self.tree_fg = self.theme["tree_fg"]
-        style = ttk.Style(self.root)
-
-        if is_linux_mint_cinnamon():
-            style.configure("Treeview", rowheight=26, font=DIALOG_FONT)
-            style.configure("Treeview.Heading", font=DIALOG_BOLD_FONT)
-            return
-
+        apply_global_menu_palette(self.root, self.theme)
         apply_theme_to_widget(self.root, self.theme)
+        configure_treeview_theme(self.root, self.theme)
 
-        style.configure(
-            "Treeview",
-            rowheight=26,
-            font=DIALOG_FONT,
-            foreground=self.tree_fg,
-            background=self.theme["tree_bg"],
-            fieldbackground=self.theme["tree_bg"],
-        )
-        style.map(
-            "Treeview",
-            foreground=[("selected", self.theme["tree_selected_fg"])],
-            background=[("selected", self.theme["tree_selected_bg"])],
-        )
-        style.configure(
-            "Treeview.Heading",
-            font=DIALOG_BOLD_FONT,
-            background=self.theme["button_bg"],
-            foreground=self.theme["dialog_fg"],
-        )
-        style.map(
-            "Treeview.Heading",
-            background=[("active", self.theme["button_active_bg"])],
-        )
-
-    def _configure_tree_tags(self):
-        if is_linux_mint_cinnamon():
-            self.tree.tag_configure("folder_node", font=DIALOG_BOLD_FONT)
-            self.tree.tag_configure("overdue", foreground=self.theme["tree_overdue_fg"])
-            self.tree.tag_configure("due_soon", foreground=self.theme["tree_due_soon_fg"])
-            self.tree.tag_configure("normal")
-            return
-
-        self.tree.tag_configure(
-            "folder_node",
-            font=DIALOG_BOLD_FONT,
-            foreground=self.tree_fg,
-            background=self.theme["tree_bg"],
-        )
-        self.tree.tag_configure(
-            "overdue",
-            foreground=self.theme["tree_overdue_fg"],
-            background=self.theme["tree_bg"],
-        )
-        self.tree.tag_configure(
-            "due_soon",
-            foreground=self.theme["tree_due_soon_fg"],
-            background=self.theme["tree_bg"],
-        )
-        self.tree.tag_configure(
-            "normal",
-            foreground=self.tree_fg,
-            background=self.theme["tree_bg"],
-        )
-
-    def _build_ui(self):
-        cinnamon = is_linux_mint_cinnamon()
-        menubar_kwargs = (
-            {"font": DIALOG_FONT}
-            if cinnamon
-            else {
-                "font": DIALOG_FONT,
-                "background": self.theme["dialog_bg"],
-                "foreground": self.theme["dialog_fg"],
-                "activebackground": self.theme["tree_selected_bg"],
-                "activeforeground": self.theme["tree_selected_fg"],
-            }
-        )
-        menubar = tk.Menu(self.root, **menubar_kwargs)
+    def _build_menu_bar(self):
+        bg, fg = self.theme["dialog_bg"], self.theme["dialog_fg"]
+        active_bg, active_fg = self.theme["select_bg"], self.theme["tree_selected_fg"]
+        menu_colors = {
+            "background": bg,
+            "foreground": fg,
+            "activebackground": active_bg,
+            "activeforeground": active_fg,
+            "disabledforeground": self.theme["disabled_fg"],
+        }
 
         def make_menu():
-            sub_kwargs = (
-                {"tearoff": 0, "font": DIALOG_FONT}
-                if cinnamon
-                else {
-                    "tearoff": 0,
-                    "font": DIALOG_FONT,
-                    "background": self.theme["dialog_bg"],
-                    "foreground": self.theme["dialog_fg"],
-                    "activebackground": self.theme["tree_selected_bg"],
-                    "activeforeground": self.theme["tree_selected_fg"],
-                }
-            )
-            return tk.Menu(menubar, **sub_kwargs)
+            menu = tk.Menu(self.root, tearoff=0, font=DIALOG_FONT, **menu_colors)
+            apply_menu_theme(menu, self.theme)
+            return menu
+
+        def populate_menu(menu, entries):
+            for entry in entries:
+                if entry is None:
+                    menu.add_separator()
+                else:
+                    label, cmd, accel = entry
+                    if accel:
+                        menu.add_command(label=label, command=cmd, accelerator=accel)
+                    else:
+                        menu.add_command(label=label, command=cmd)
 
         file_menu = make_menu()
-        file_menu.add_command(label="New Task", command=self.new_task, accelerator="Ctrl+N")
-        file_menu.add_command(label="New Folder", command=self.create_folder, accelerator="Ctrl+Shift+N")
-        file_menu.add_separator()
-        file_menu.add_command(label="Print...", command=self.open_print_dialog, accelerator="Ctrl+Shift+P")
-        file_menu.add_separator()
-        file_menu.add_command(label="Export to CSV", command=self.export_to_csv, accelerator="Ctrl+Shift+E")
-        file_menu.add_command(label="Import from CSV", command=self.import_from_csv, accelerator="Ctrl+Shift+I")
-        file_menu.add_separator()
-        file_menu.add_command(label="Preferences...", command=self.open_preferences, accelerator="Ctrl+,")
-        file_menu.add_separator()
-        file_menu.add_command(label="Exit Program", command=self._close_app, accelerator="Ctrl+Q")
+        populate_menu(
+            file_menu,
+            (
+                ("New Task", self.new_task, "Ctrl+N"),
+                ("New Folder", self.create_folder, "Ctrl+Shift+N"),
+                None,
+                ("Print...", self.open_print_dialog, "Ctrl+Shift+P"),
+                None,
+                ("Export to CSV", self.export_to_csv, "Ctrl+Shift+E"),
+                ("Import from CSV", self.import_from_csv, "Ctrl+Shift+I"),
+                None,
+                ("Preferences...", self.open_preferences, "Ctrl+,"),
+                None,
+                ("Exit Program", self._close_app, "Ctrl+Q"),
+            ),
+        )
 
         edit_menu = make_menu()
-        edit_menu.add_command(label="Edit Task / Files", command=self.edit_task, accelerator="Ctrl+E")
-        edit_menu.add_command(label="Delete Selected", command=self.delete_selected, accelerator="Delete")
-        edit_menu.add_separator()
-        edit_menu.add_command(label="Move Task to Folder...", command=self.move_selected_task_to_folder, accelerator="Ctrl+M")
-        edit_menu.add_command(label="Rename Folder...", command=self.rename_folder, accelerator="Ctrl+R")
-        edit_menu.add_command(label="Delete Folder", command=self.delete_folder, accelerator="Ctrl+Shift+F")
-        edit_menu.add_separator()
-        edit_menu.add_command(label="Delete Completed Tasks", command=self.clear_completed_tasks, accelerator="Ctrl+Shift+C")
+        populate_menu(
+            edit_menu,
+            (
+                ("Edit Task / Files", self.edit_task, "Ctrl+E"),
+                ("Delete Selected", self.delete_selected, "Delete"),
+                None,
+                ("Move Task to Folder...", self.move_selected_task_to_folder, "Ctrl+M"),
+                ("Rename Folder...", self.rename_folder, "Ctrl+R"),
+                ("Delete Folder", self.delete_folder, "Ctrl+Shift+F"),
+                None,
+                ("Delete Completed Tasks", self.clear_completed_tasks, "Ctrl+Shift+C"),
+            ),
+        )
 
         view_menu = make_menu()
-        view_menu.add_command(label="Change Folder...", command=self.change_folder_view, accelerator="Ctrl+G")
-        view_menu.add_separator()
-        view_menu.add_command(label="Search Tasks", command=self.search_tasks, accelerator="Ctrl+F")
-        view_menu.add_command(label="Show All Tasks", command=self.reset_view, accelerator="Ctrl+A")
-        view_menu.add_separator()
-        view_menu.add_command(label="Sort by Due Date", command=lambda: self._set_session_sort("date"), accelerator="Ctrl+D")
-        view_menu.add_command(label="Sort by Progress", command=lambda: self._set_session_sort("progress"))
-        view_menu.add_command(label="Sort by Priority", command=lambda: self._set_session_sort("priority"), accelerator="Ctrl+P")
+        populate_menu(
+            view_menu,
+            (
+                ("Change Folder...", self.change_folder_view, "Ctrl+G"),
+                None,
+                ("Search Tasks", self.search_tasks, "Ctrl+F"),
+                ("Show All Tasks", self.reset_view, "Ctrl+A"),
+                None,
+                ("Sort by Due Date", lambda: self._set_session_sort("date"), "Ctrl+D"),
+                ("Sort by Progress", lambda: self._set_session_sort("progress"), None),
+                ("Sort by Priority", lambda: self._set_session_sort("priority"), "Ctrl+P"),
+                ("Sort Manually", lambda: self._set_session_sort("none"), None),
+            ),
+        )
 
         help_menu = make_menu()
-        help_menu.add_command(label="Help Contents", command=self.show_help, accelerator="F1")
-        help_menu.add_command(label="Keyboard Shortcuts", command=lambda: self.show_help("Keyboard Shortcuts"))
-        help_menu.add_separator()
-        help_menu.add_command(label="About", command=self.show_about)
+        populate_menu(
+            help_menu,
+            (
+                ("Help Contents", self.show_help, "F1"),
+                ("Keyboard Shortcuts", lambda: self.show_help("Keyboard Shortcuts"), None),
+                None,
+                ("About", self.show_about, None),
+            ),
+        )
+
+        menubar_frame = tk.Frame(self.root, bg=bg, highlightthickness=1, highlightbackground=self.theme["border"])
+        menubar_frame.pack(fill=tk.X, side=tk.TOP)
 
         for label, menu in (("File", file_menu), ("Edit", edit_menu), ("View", view_menu), ("Help", help_menu)):
-            menubar.add_cascade(label=label, menu=menu)
-        self.root.config(menu=menubar)
+            btn = tk.Menubutton(
+                menubar_frame,
+                text=label,
+                font=DIALOG_FONT,
+                bg=bg,
+                fg=fg,
+                activebackground=active_bg,
+                activeforeground=active_fg,
+                relief=tk.FLAT,
+                bd=0,
+                padx=10,
+                pady=4,
+            )
+            btn.pack(side=tk.LEFT)
+
+            def _popup(_event, m=menu, b=btn):
+                apply_menu_theme(m, self.theme)
+                m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+                return "break"
+
+            btn.bind("<Button-1>", _popup)
+
+        return make_menu
+
+    def _build_ui(self):
+        make_menu = self._build_menu_bar()
 
         tree_frame = ttk.Frame(self.root, padding=(10, 8))
         tree_frame.pack(fill=tk.BOTH, expand=True)
@@ -324,7 +315,7 @@ class TodoManagerApp:
         v_scroll.grid(row=0, column=1, sticky="ns")
         h_scroll.grid(row=1, column=0, sticky="ew")
 
-        col_specs = [
+        for col_id, heading, width, minwidth, anchor in (
             ("#0", "Folder / Task", 760, 580, tk.W),
             ("notes", "Notes", 75, 70, tk.CENTER),
             ("attached_files", "Attached Files", 115, 105, tk.CENTER),
@@ -332,12 +323,11 @@ class TodoManagerApp:
             ("priority", "Priority", 95, 85, tk.CENTER),
             ("due_date", "Due Date", 115, 105, tk.CENTER),
             ("completed", "Status", 75, 70, tk.CENTER),
-        ]
-        for col_id, heading, width, minwidth, anchor in col_specs:
+        ):
             self.tree.column(col_id, width=width, minwidth=minwidth, anchor=anchor)
             self.tree.heading(col_id, text=heading, anchor=anchor)
 
-        self._configure_tree_tags()
+        configure_treeview_tags(self.tree, self.theme)
 
         status_frame = ttk.Frame(self.root, padding=(10, 4))
         status_frame.pack(fill=tk.X, side=tk.BOTTOM)
@@ -365,9 +355,12 @@ class TodoManagerApp:
         self.session_sort_by = None
         self._reload_after_db_change()
 
-    def _reload_after_db_change(self):
+    def _refresh_folders_and_icons(self):
         self.folders = self.db.load_folders()
         self.folder_icons = self.db.load_folder_icons()
+
+    def _reload_after_db_change(self):
+        self._refresh_folders_and_icons()
         saved_states = self.db.load_folder_states()
         mode = self.preferences.get("startup_folder_state", "open")
         self.folder_open_state = {}
@@ -385,10 +378,10 @@ class TodoManagerApp:
         self._refresh_tasks_and_ui()
 
     def _effective_sort_mode(self):
-        if self.session_sort_by:
+        if self.session_sort_by in ("date", "progress", "priority", "none"):
             return self.session_sort_by
         pref = self.preferences.get("default_sort_by", "date")
-        return pref if pref in ("date", "progress") else "date"
+        return pref if pref in ("date", "progress", "priority", "none") else "date"
 
     def _refresh_tasks_and_ui(self):
         self.tasks = self.db.load_tasks(self.active_folder, self.active_search, self._effective_sort_mode())
@@ -411,16 +404,13 @@ class TodoManagerApp:
     def update_status_bar(self):
         try:
             if self.active_folder == "All" and not self.active_search:
-                due_soon = sum(1 for t in self.tasks if self._classify_due_date(t[4], t[5]) == "due_soon")
-                overdue = sum(1 for t in self.tasks if self._classify_due_date(t[4], t[5]) == "overdue")
-                total = len(self.tasks)
+                rows = [(t[4], t[5]) for t in self.tasks]
             else:
                 self.cursor.execute("SELECT due_date, completed FROM tasks")
                 rows = self.cursor.fetchall()
-                due_soon = sum(1 for d, c in rows if self._classify_due_date(d, c) == "due_soon")
-                overdue = sum(1 for d, c in rows if self._classify_due_date(d, c) == "overdue")
-                total = len(rows)
-            self.status_var.set(f"Total Number of Tasks: {total} | Due (<7 days): {due_soon} | Overdue: {overdue}")
+            due_soon = sum(1 for d, c in rows if self._classify_due_date(d, c) == "due_soon")
+            overdue = sum(1 for d, c in rows if self._classify_due_date(d, c) == "overdue")
+            self.status_var.set(f"Total Number of Tasks: {len(rows)} | Due (<7 days): {due_soon} | Overdue: {overdue}")
         except Exception as e:
             self.status_var.set(f"Status unavailable: {e}")
 
@@ -441,6 +431,7 @@ class TodoManagerApp:
         return changed
 
     def _checkpoint_wal_if_possible(self):
+        # Flush WAL frames into the main database file before copying or closing.
         if not self.conn or not self.cursor:
             return
         self.conn.commit()
@@ -449,17 +440,20 @@ class TodoManagerApp:
         except sqlite3.DatabaseError:
             pass
 
+    def _backup_sqlite_conn(self, dest_path):
+        with sqlite3.connect(dest_path) as dest:
+            self.conn.backup(dest)
+
     def refresh_treeview(self):
-        self._sync_folder_states()
+        # Avoid committing folder state writes during passive redraws.
+        self._sync_folder_states(commit=False)
         selected = self.tree.selection()
         selected_iid = selected[0] if selected else None
 
         self.tree.delete(*self.tree.get_children())
         att_counts = self.db.get_attachment_counts()
 
-        folders_to_show = (
-            [self.active_folder] if (self.active_folder and self.active_folder != "All") else list(self.folders)
-        )
+        folders_to_show = [self.active_folder] if (self.active_folder and self.active_folder != "All") else list(self.folders)
         grouped = {f: [] for f in folders_to_show}
         for task in self.tasks:
             fname = task[6] or "General"
@@ -517,44 +511,27 @@ class TodoManagerApp:
         self.tree.bind("<Button-3>", self._on_right_click)
         self.tree.bind("<Control-Button-1>", self._on_right_click)
 
-        bindings = {
+        for seq, fn in {
             "<Control-n>": self.new_task,
-            "<Control-N>": self.new_task,
             "<Control-Shift-N>": self.create_folder,
-            "<Control-Shift-n>": self.create_folder,
             "<Control-e>": self.edit_task,
-            "<Control-E>": self.edit_task,
             "<Delete>": self.delete_selected,
             "<Control-m>": self.move_selected_task_to_folder,
-            "<Control-M>": self.move_selected_task_to_folder,
             "<Control-r>": self.rename_folder,
-            "<Control-R>": self.rename_folder,
             "<Control-Shift-F>": self.delete_folder,
-            "<Control-Shift-f>": self.delete_folder,
             "<Control-g>": self.change_folder_view,
-            "<Control-G>": self.change_folder_view,
             "<Control-f>": self.search_tasks,
-            "<Control-F>": self.search_tasks,
             "<Control-a>": self.reset_view,
-            "<Control-A>": self.reset_view,
             "<Control-p>": lambda: self._set_session_sort("priority"),
-            "<Control-P>": lambda: self._set_session_sort("priority"),
             "<Control-d>": lambda: self._set_session_sort("date"),
-            "<Control-D>": lambda: self._set_session_sort("date"),
             "<Control-Shift-P>": self.open_print_dialog,
-            "<Control-Shift-p>": self.open_print_dialog,
             "<Control-Shift-E>": self.export_to_csv,
-            "<Control-Shift-e>": self.export_to_csv,
             "<Control-Shift-I>": self.import_from_csv,
-            "<Control-Shift-i>": self.import_from_csv,
             "<Control-comma>": self.open_preferences,
             "<Control-Shift-C>": self.clear_completed_tasks,
-            "<Control-Shift-c>": self.clear_completed_tasks,
             "<Control-q>": self._close_app,
-            "<Control-Q>": self._close_app,
             "<F1>": self.show_help,
-        }
-        for seq, fn in bindings.items():
+        }.items():
             self.root.bind(seq, lambda _e, handler=fn: handler())
 
     def _is_status_column(self, event):
@@ -573,6 +550,7 @@ class TodoManagerApp:
             row = self.cursor.fetchone()
             is_done = bool(row and row[0] == 1)
             self.task_context_menu.entryconfigure(0, label="Mark Incomplete" if is_done else "Complete Task")
+            apply_menu_theme(self.task_context_menu, self.theme)
             self.task_context_menu.tk_popup(event.x_root, event.y_root)
             return "break"
 
@@ -582,6 +560,7 @@ class TodoManagerApp:
                 messagebox.showinfo("Protected Folder", "This folder can not be edited.")
                 return "break"
             self._context_target_folder = fname
+            apply_menu_theme(self.folder_context_menu, self.theme)
             self.folder_context_menu.tk_popup(event.x_root, event.y_root)
             return "break"
 
@@ -684,7 +663,8 @@ class TodoManagerApp:
 
             if new_folder == "Complete":
                 self.cursor.execute(
-                    "UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?", (new_folder, task_id)
+                    "UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?",
+                    (new_folder, task_id),
                 )
             else:
                 self.cursor.execute("SELECT completed FROM tasks WHERE id = ?", (task_id,))
@@ -694,14 +674,14 @@ class TodoManagerApp:
                 else:
                     self.cursor.execute("UPDATE tasks SET folder = ? WHERE id = ?", (new_folder, task_id))
 
-            order_updates = []
-            order_num = 1
-            for f_iid in self.tree.get_children(""):
-                for t_iid in self.tree.get_children(f_iid):
-                    if t_iid.startswith("task::"):
-                        order_updates.append((order_num, int(t_iid.split("task::", 1)[1])))
-                        order_num += 1
-
+            # Persist manual task ordering across all folders after a drop.
+            order_updates = [
+                (order_num, int(t_iid.split("task::", 1)[1]))
+                for order_num, (f_iid, t_iid) in enumerate(
+                    ((f, t) for f in self.tree.get_children("") for t in self.tree.get_children(f) if t.startswith("task::")),
+                    start=1,
+                )
+            ]
             if order_updates:
                 self.cursor.executemany("UPDATE tasks SET sort_order = ? WHERE id = ?", order_updates)
 
@@ -713,168 +693,8 @@ class TodoManagerApp:
         finally:
             self.dragged_iid = None
 
-    def _fetch_grouped_tasks_for_scope(self, scope="All"):
-        is_all = scope == "All"
-        folders_to_include = list(self.folders) if is_all else [scope]
-
-        sql = "SELECT id, description, progress, priority, due_date, completed, folder, sort_order, more_info FROM tasks"
-        if is_all:
-            self.cursor.execute(f"{sql} ORDER BY sort_order ASC, id ASC")
-        else:
-            self.cursor.execute(f"{sql} WHERE folder = ? ORDER BY sort_order ASC, id ASC", (scope,))
-        task_rows = self.cursor.fetchall()
-
-        grouped = {f: [] for f in folders_to_include}
-        for r in task_rows:
-            fname = r[6] or "General"
-            if fname not in grouped:
-                grouped[fname] = []
-                folders_to_include.append(fname)
-            grouped[fname].append(r)
-        return is_all, folders_to_include, task_rows, grouped
-
-    def _build_pdf_sections_for_scope(self, scope="All"):
-        is_all, folders_to_include, _rows, grouped = self._fetch_grouped_tasks_for_scope(scope)
-        sections = [
-            PdfFolderSection(
-                name=fname,
-                tasks=[
-                    PdfTaskItem(
-                        description=str(t[1]),
-                        progress=int(t[2] or 0),
-                        priority=str(t[3] or "Medium").capitalize(),
-                        due_date=str(t[4] or ""),
-                        completed=int(t[5] or 0),
-                        more_info=str(t[8] or ""),
-                    )
-                    for t in grouped.get(fname, [])
-                ],
-            )
-            for fname in folders_to_include
-        ]
-        scope_label = "All Tasks" if is_all else f"Folder: {scope}"
-        return sections, scope_label
-
-    def _open_print_preview(self, scope):
-        sections, scope_label = self._build_pdf_sections_for_scope(scope)
-        PrintPreviewDialog(
-            self.root,
-            sections=sections,
-            scope_label=scope_label,
-            on_print=lambda dlg, sc=scope: self.print_to_printer(sc, parent_win=dlg),
-            on_save_pdf=lambda dlg, sc=scope: self.export_print_to_pdf(sc, parent_win=dlg),
-        )
-
     def open_print_dialog(self):
-        self._sync_folder_states()
-        ScopeSelectionDialog(
-            self.root,
-            title=f"Print - {APP_TITLE_FULL}",
-            heading=APP_TITLE_FULL,
-            all_label="All Tasks",
-            folder_label="Folder:",
-            folders=self.folders,
-            action_buttons=[
-                (
-                    "Print Preview",
-                    14,
-                    lambda dlg: self._open_print_preview(dlg.get_scope()) if dlg.get_scope() else None,
-                    tk.LEFT,
-                ),
-                (
-                    "Save as PDF",
-                    14,
-                    lambda dlg: self.export_print_to_pdf(dlg.get_scope(), dlg) if dlg.get_scope() else None,
-                    tk.LEFT,
-                ),
-                (
-                    "Print to Printer",
-                    15,
-                    lambda dlg: self.print_to_printer(dlg.get_scope(), dlg) if dlg.get_scope() else None,
-                    tk.LEFT,
-                ),
-                ("Close", 9, lambda dlg: dlg.destroy(), tk.RIGHT),
-            ],
-        )
-
-    def export_print_to_pdf(self, scope="All", parent_win=None):
-        suffix = "all_tasks" if scope == "All" else scope.lower().replace(" ", "_")
-        path = filedialog.asksaveasfilename(
-            parent=parent_win or self.root,
-            initialdir=get_documents_dir(),
-            initialfile=f"todo_print_{suffix}.pdf",
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            title="Save Print Output as PDF",
-        )
-        if not path:
-            return
-        abs_path = os.path.abspath(path)
-        try:
-            sections, scope_label = self._build_pdf_sections_for_scope(scope)
-            write_a4_pdf_sections(abs_path, sections, scope_label=scope_label)
-            StatusDialog(
-                parent_win or self.root,
-                "Print to PDF",
-                "PDF has been created correctly.",
-                f"Saved A4 PDF to: {abs_path}",
-                False,
-            )
-        except Exception as e:
-            StatusDialog(
-                parent_win or self.root,
-                "Print to PDF",
-                "PDF could not be created.",
-                f"Target: {abs_path}\nReason: {e}",
-                True,
-            )
-
-    def print_to_printer(self, scope="All", parent_win=None):
-        suffix = "all_tasks" if scope == "All" else scope.lower().replace(" ", "_")
-        target_label = "All Tasks" if scope == "All" else scope
-        if is_flatpak() and not (shutil.which("lp") or shutil.which("lpr")):
-            StatusDialog(
-                parent_win or self.root,
-                "Print to Printer",
-                "Direct printing is unavailable in Flatpak.",
-                "Use 'Save as PDF' and print the PDF from your system viewer.",
-                True,
-            )
-            return
-        temp_dir = None
-        if is_flatpak():
-            temp_dir = os.path.join(get_data_dir(), "tmp_prints")
-            os.makedirs(temp_dir, exist_ok=True)
-        tmp_fd, pdf_path = tempfile.mkstemp(suffix=".pdf", prefix=f"todo_print_{suffix}_", dir=temp_dir)
-        os.close(tmp_fd)
-        if not is_flatpak():
-            self._register_temp_file(pdf_path)
-        try:
-            sections, scope_label = self._build_pdf_sections_for_scope(scope)
-            write_a4_pdf_sections(pdf_path, sections, scope_label=scope_label)
-            if sys.platform.startswith("win"):
-                os.startfile(pdf_path, "print")
-            else:
-                cmd = shutil.which("lp") or shutil.which("lpr")
-                if not cmd:
-                    raise RuntimeError("No system print command ('lp' or 'lpr') found.")
-                args = [cmd, "-o", "media=A4", pdf_path] if os.path.basename(cmd) == "lp" else [cmd, pdf_path]
-                subprocess.run(args, check=True, timeout=30)
-            StatusDialog(
-                parent_win or self.root,
-                "Print to Printer",
-                f"Sent {target_label} to printer successfully",
-                "",
-                False,
-            )
-        except Exception as e:
-            StatusDialog(
-                parent_win or self.root,
-                "Print to Printer",
-                "Could not print directly to printer.",
-                f"Reason: {e}",
-                True,
-            )
+        self.print_controller.open_print_dialog()
 
     def _apply_preferences(self, new_prefs):
         self.db.save_preferences(new_prefs)
@@ -900,8 +720,7 @@ class TodoManagerApp:
                 self._sync_folder_states(commit=False)
                 self._checkpoint_wal_if_possible()
                 if should_copy:
-                    with sqlite3.connect(abs_new) as dest:
-                        self.conn.backup(dest)
+                    self._backup_sqlite_conn(abs_new)
                 self.db.close()
             elif should_copy and os.path.exists(abs_old):
                 shutil.copy2(abs_old, abs_new)
@@ -916,13 +735,7 @@ class TodoManagerApp:
                     self.db.connect()
                 except Exception:
                     pass
-            StatusDialog(
-                target,
-                "Database Location",
-                "Could not change database location.",
-                f"Target: {abs_new}\nReason: {e}",
-                True,
-            )
+            StatusDialog(target, "Database Location", "Could not change database location.", f"Target: {abs_new}\nReason: {e}", True)
             return None
 
     def open_preferences(self):
@@ -948,9 +761,7 @@ class TodoManagerApp:
         frame.pack(fill=tk.BOTH, expand=True)
         ttk.Label(frame, text="Change Folder View", font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(0, 6))
         choice_var = tk.StringVar(value=self.active_folder if self.active_folder in options else "All")
-        ttk.Combobox(frame, textvariable=choice_var, values=options, state="readonly", font=DIALOG_FONT, width=28).pack(
-            fill=tk.X, pady=(0, 12)
-        )
+        ttk.Combobox(frame, textvariable=choice_var, values=options, state="readonly", font=DIALOG_FONT, width=28).pack(fill=tk.X, pady=(0, 12))
 
         def apply():
             self.active_folder = choice_var.get()
@@ -967,19 +778,13 @@ class TodoManagerApp:
         win.wait_window()
 
     def create_folder(self):
-        dlg = FolderEditorDialog(
-            self.root,
-            self.folders,
-            lambda _f: get_default_icon_for_folder(None),
-            mode="create",
-        )
+        dlg = FolderEditorDialog(self.root, self.folders, lambda _f: get_default_icon_for_folder(None), mode="create")
         if not dlg.result:
             return
         name, icon = dlg.result
         try:
             self.db.ensure_folder(name, icon)
-            self.folders = self.db.load_folders()
-            self.folder_icons = self.db.load_folder_icons()
+            self._refresh_folders_and_icons()
             self.folder_open_state.setdefault(name, True)
             self._refresh_tasks_and_ui()
         except Exception as e:
@@ -1012,9 +817,9 @@ class TodoManagerApp:
                 self.folder_icons[old_name] = self.db.set_folder_icon(old_name, chosen_icon)
                 target_open = prev_open
             elif new_name in self.folders:
+                # Merge tasks into an existing folder and remove stale metadata for old_name.
                 self.cursor.execute("UPDATE tasks SET folder = ? WHERE folder = ?", (new_name, old_name))
-                for tbl in ("folders", "folder_states", "folder_icons"):
-                    col = "name" if tbl == "folders" else "folder_name"
+                for tbl, col in (("folders", "name"), ("folder_states", "folder_name"), ("folder_icons", "folder_name")):
                     self.cursor.execute(f"DELETE FROM {tbl} WHERE {col} = ?", (old_name,))
                 self.folder_icons[new_name] = self.db.set_folder_icon(new_name, chosen_icon)
                 target_open = self.folder_open_state.get(new_name, prev_open)
@@ -1079,17 +884,13 @@ class TodoManagerApp:
         frame.pack(fill=tk.BOTH, expand=True)
         ttk.Label(frame, text="Choose destination folder:", font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(0, 6))
         choice_var = tk.StringVar(value=self.folders[0])
-        ttk.Combobox(frame, textvariable=choice_var, values=self.folders, state="readonly", font=DIALOG_FONT, width=28).pack(
-            fill=tk.X, pady=(0, 12)
-        )
+        ttk.Combobox(frame, textvariable=choice_var, values=self.folders, state="readonly", font=DIALOG_FONT, width=28).pack(fill=tk.X, pady=(0, 12))
 
         def apply():
             dest = choice_var.get()
             try:
                 if dest == "Complete":
-                    self.cursor.execute(
-                        "UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?", (dest, task_id)
-                    )
+                    self.cursor.execute("UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?", (dest, task_id))
                 else:
                     self.cursor.execute("UPDATE tasks SET folder = ? WHERE id = ?", (dest, task_id))
                 self.conn.commit()
@@ -1132,7 +933,8 @@ class TodoManagerApp:
             done_flag = dlg.result["completed"]
             fname = "Complete" if done_flag == 1 else self.db.ensure_folder(dlg.result["folder"])
             self.cursor.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM tasks")
-            next_order = self.cursor.fetchone()[0]
+            order_row = self.cursor.fetchone()
+            next_order = order_row[0] if order_row else 1
             self.cursor.execute(
                 """
                 INSERT INTO tasks (description, progress, priority, due_date, completed, folder, sort_order, more_info)
@@ -1151,8 +953,7 @@ class TodoManagerApp:
             )
             self.db.save_attachments(self.cursor.lastrowid, dlg.result.get("attachments"))
             self.conn.commit()
-            self.folders = self.db.load_folders()
-            self.folder_icons = self.db.load_folder_icons()
+            self._refresh_folders_and_icons()
             self._refresh_tasks_and_ui()
         except Exception as e:
             self._safe_rollback()
@@ -1214,8 +1015,7 @@ class TodoManagerApp:
             )
             self.db.save_attachments(task_id, dlg.result.get("attachments"))
             self.conn.commit()
-            self.folders = self.db.load_folders()
-            self.folder_icons = self.db.load_folder_icons()
+            self._refresh_folders_and_icons()
             self._refresh_tasks_and_ui()
         except Exception as e:
             self._safe_rollback()
@@ -1286,14 +1086,15 @@ class TodoManagerApp:
         self.session_sort_by = sort_key
         self._refresh_tasks_and_ui()
 
-    def show_help(self, initial_topic="Getting Started"):
+    def show_help(self, initial_topic="About The Todoist"):
         HelpDialog(self.root, initial_topic=initial_topic)
 
     def show_about(self):
         db_path = self.db.db_path
         size_kb = round(os.path.getsize(db_path) / 1024, 2) if os.path.exists(db_path) else 0.0
         self.cursor.execute("SELECT COUNT(*) FROM tasks")
-        total = self.cursor.fetchone()[0]
+        count_row = self.cursor.fetchone()
+        total = count_row[0] if count_row else 0
         AboutDialog(self.root, db_path, size_kb, total, icon_path=find_app_icon())
 
     def backup_database(self, parent_win=None):
@@ -1311,23 +1112,10 @@ class TodoManagerApp:
             return
         try:
             self._checkpoint_wal_if_possible()
-            with sqlite3.connect(out_path) as dest:
-                self.conn.backup(dest)
-            StatusDialog(
-                target,
-                "Backup Database",
-                "Database has been backed up correctly.",
-                f"Backed up to: {os.path.abspath(out_path)}",
-                False,
-            )
+            self._backup_sqlite_conn(out_path)
+            StatusDialog(target, "Backup Database", "Database has been backed up correctly.", f"Backed up to: {os.path.abspath(out_path)}", False)
         except Exception as e:
-            StatusDialog(
-                target,
-                "Backup Database",
-                "Database has NOT been backed up correctly.",
-                f"Target: {out_path}\nReason: {e}",
-                True,
-            )
+            StatusDialog(target, "Backup Database", "Database has NOT been backed up correctly.", f"Target: {out_path}\nReason: {e}", True)
 
     def import_database(self, parent_win=None):
         target = parent_win or self.root
@@ -1339,8 +1127,7 @@ class TodoManagerApp:
         )
         if not src_path:
             return
-        abs_src = os.path.abspath(src_path)
-        abs_dst = self.db.db_path
+        abs_src, abs_dst = os.path.abspath(src_path), self.db.db_path
         if abs_src == abs_dst:
             StatusDialog(target, "Import Database", "Database has NOT been imported.", "Source is already the active database.", True)
             return
@@ -1362,14 +1149,9 @@ class TodoManagerApp:
             shutil.copy2(abs_src, abs_dst)
             self._open_database(abs_dst, reset_search=True)
             self.cursor.execute("SELECT COUNT(*) FROM tasks")
-            imported_total = self.cursor.fetchone()[0]
-            StatusDialog(
-                target,
-                "Import Database",
-                "Database has been imported correctly.",
-                f"Tasks imported: {imported_total}\nFrom: {abs_src}",
-                False,
-            )
+            imported_row = self.cursor.fetchone()
+            imported_total = imported_row[0] if imported_row else 0
+            StatusDialog(target, "Import Database", "Database has been imported correctly.", f"Tasks imported: {imported_total}\nFrom: {abs_src}", False)
         except Exception as e:
             if not self.conn:
                 self.db.connect()
@@ -1384,13 +1166,7 @@ class TodoManagerApp:
             folder_label="Export Selected Folder:",
             folders=self.folders,
             action_buttons=[
-                (
-                    "Continue",
-                    10,
-                    lambda dlg: setattr(dlg, "selected_scope", dlg.get_scope())
-                    or (dlg.destroy() if dlg.selected_scope else None),
-                    tk.LEFT,
-                ),
+                ("Continue", 10, lambda dlg: setattr(dlg, "selected_scope", dlg.get_scope()) or (dlg.destroy() if dlg.selected_scope else None), tk.LEFT),
                 ("Cancel", 10, lambda dlg: dlg.destroy(), tk.LEFT),
             ],
         )
@@ -1410,31 +1186,26 @@ class TodoManagerApp:
             return
         abs_path = os.path.abspath(out_path)
         try:
-            sql = "SELECT id, description, progress, priority, due_date, completed, folder, sort_order, more_info FROM tasks"
+            # Omit primary key id so exported CSVs remain portable across databases.
+            sql = "SELECT description, progress, priority, due_date, completed, folder, sort_order, more_info FROM tasks"
             if scope == "All":
                 self.cursor.execute(f"{sql} ORDER BY sort_order ASC, id ASC")
             else:
                 self.cursor.execute(f"{sql} WHERE folder = ? ORDER BY sort_order ASC, id ASC", (scope,))
             rows = self.cursor.fetchall()
 
-            fieldnames = ["id", "description", "progress", "priority", "due_date", "completed", "folder", "sort_order", "more_info"]
+            fieldnames = ["description", "progress", "priority", "due_date", "completed", "folder", "sort_order", "more_info"]
             with open(abs_path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 for r in rows:
                     try:
-                        due_out = normalize_date_str(r[4])
+                        due_out = normalize_date_str(r[3])
                     except ValueError:
-                        due_out = r[4]
-                    writer.writerow(dict(zip(fieldnames, (r[0], r[1], r[2], r[3], due_out, r[5], r[6], r[7], r[8] or ""))))
+                        due_out = r[3]
+                    writer.writerow(dict(zip(fieldnames, (r[0], r[1], r[2], due_out, r[4], r[5], r[6], r[7] or ""))))
 
-            StatusDialog(
-                self.root,
-                "Export CSV",
-                "CSV has been exported correctly.",
-                f"Tasks exported: {len(rows)}\nFile: {abs_path}",
-                False,
-            )
+            StatusDialog(self.root, "Export CSV", "CSV has been exported correctly.", f"Tasks exported: {len(rows)}\nFile: {abs_path}", False)
         except Exception as e:
             StatusDialog(self.root, "Export CSV", "CSV has NOT been exported correctly.", f"Target: {abs_path}\nReason: {e}", True)
 
@@ -1454,9 +1225,12 @@ class TodoManagerApp:
                     raise ValueError("CSV file has no header row.")
                 rows = list(reader)
 
-            prepared = []
-            folders_to_create = []
-            seen_folders = set()
+            # Offset default sort_order past current rows so imported items append cleanly.
+            self.cursor.execute("SELECT COALESCE(MAX(sort_order), 0) FROM tasks")
+            max_order_row = self.cursor.fetchone()
+            base_sort_order = int(max_order_row[0] or 0) if max_order_row else 0
+
+            prepared, folders_to_create, seen_folders = [], [], set()
             valid_priorities = {"low": "Low", "medium": "Medium", "high": "High"}
 
             for idx, row in enumerate(rows, start=1):
@@ -1482,16 +1256,14 @@ class TodoManagerApp:
                     raise ValueError(f"Row {idx} completed must be 0 or 1.")
                 done_val = int(raw_completed)
 
-                raw_progress = (row.get("progress") or "0").strip()
                 try:
-                    progress_val = int(raw_progress)
+                    progress_val = int((row.get("progress") or "0").strip())
                 except ValueError as exc:
                     raise ValueError(f"Row {idx} progress must be an integer between 0 and 100.") from exc
                 if not (0 <= progress_val <= 100):
                     raise ValueError(f"Row {idx} progress must be between 0 and 100.")
 
-                raw_priority = (row.get("priority") or "Medium").strip().lower()
-                priority_val = valid_priorities.get(raw_priority)
+                priority_val = valid_priorities.get((row.get("priority") or "Medium").strip().lower())
                 if not priority_val:
                     raise ValueError(f"Row {idx} priority must be Low, Medium, or High.")
 
@@ -1512,24 +1284,11 @@ class TodoManagerApp:
                     except ValueError as exc:
                         raise ValueError(f"Row {idx} sort_order must be an integer.") from exc
                 else:
-                    sort_val = idx
+                    sort_val = base_sort_order + idx
 
-                prepared.append(
-                    (
-                        desc,
-                        progress_val,
-                        priority_val,
-                        due_val,
-                        done_val,
-                        fname,
-                        sort_val,
-                        more_info,
-                    )
-                )
+                prepared.append((desc, progress_val, priority_val, due_val, done_val, fname, sort_val, more_info))
 
-            self._safe_rollback()
-            self.cursor.execute("DELETE FROM task_attachments")
-            self.cursor.execute("DELETE FROM tasks")
+            # Append into the existing database without deleting current tasks or attachments.
             for fname in folders_to_create:
                 icon = get_default_icon_for_folder(fname)
                 self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (fname,))
@@ -1545,13 +1304,7 @@ class TodoManagerApp:
             )
             self.conn.commit()
             self._reload_after_db_change()
-            StatusDialog(
-                self.root,
-                "Import CSV",
-                "CSV has been imported correctly.",
-                f"Tasks imported: {len(prepared)}\nFile: {abs_path}",
-                False,
-            )
+            StatusDialog(self.root, "Import CSV", "CSV has been imported correctly.", f"Tasks added: {len(prepared)}\nFile: {abs_path}", False)
         except Exception as e:
             self._safe_rollback()
             StatusDialog(self.root, "Import CSV", "CSV has NOT been imported correctly.", f"Source: {abs_path}\nReason: {e}", True)
@@ -1636,14 +1389,24 @@ if __name__ == "__main__":
     flatpak_id = (os.environ.get("FLATPAK_ID") or "").strip()
     tk_kwargs = {"className": flatpak_id} if flatpak_id else {}
     root = tk.Tk(**tk_kwargs)
-    apply_theme_to_widget(root)
+    try:
+        root.tk.call("tk", "scaling", detect_tk_scaling(root))
+    except tk.TclError:
+        pass
     root.option_add("*Dialog.msg.font", DIALOG_FONT)
     install_messagebox_font_overrides()
 
     try:
         app = TodoManagerApp(root)
     except Exception as e:
-        show_sized_message(None, "Startup Error", f"Failed to start application:\n{e}", kind="error")
+        tb_text = traceback.format_exc()
+        traceback.print_exc()
+        show_sized_message(
+            None,
+            "Startup Error",
+            f"Failed to start application:\n{e}\n\n{tb_text}",
+            kind="error",
+        )
         sys.exit(1)
 
     if not root.winfo_exists():

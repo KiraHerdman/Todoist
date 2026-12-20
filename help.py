@@ -1,6 +1,17 @@
-# The Todoist - Help system content loader and dialog
+# The Todoist
 # Copyright (C) 2026 Kira Herdman
-# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# Read the full GPL at https://www.gnu.org/licenses/.
 
 import os
 import re
@@ -13,22 +24,24 @@ from config_utils import (
     APP_TITLE_FULL,
     APP_VERSION,
     DIALOG_HEADING_FONT,
-    LIGHT_THEME,
     MONO_FONT,
-    apply_theme_to_widget,
-    get_theme_palette,
     is_linux_mint_cinnamon,
     make_modal,
 )
+from theme import LIGHT_THEME, get_theme_palette
 
+# Patterns used to split help sections and strip/render Markdown syntax.
 _SECTION_RE = re.compile(r"^\[([^\[\]\r\n]+)\]\s*$")
+_HEADING_STRIP_RE = re.compile(r"^#{1,6}\s+(.*)$")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _INLINE_MARKUP_RE = re.compile(r"(\*\*|__|\*|_)")
 
+# Module-level cache for parsed help topics.
 _HELP_TOPICS_CACHE = None
 
 
 def _find_help_md_path():
+    # Locate help_content.md across script, working, and XDG data directories.
     script_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
     candidates = [
         os.path.join(script_dir, "help_content.md"),
@@ -45,6 +58,7 @@ def _find_help_md_path():
 
 
 def _render_placeholders(text):
+    # Replace application title and version tokens in help text.
     return (
         text.replace("{APP_TITLE_FULL}", APP_TITLE_FULL)
         .replace("{APP_NAME}", APP_NAME)
@@ -53,28 +67,31 @@ def _render_placeholders(text):
 
 
 def _parse_help_markdown(raw_text):
+    # Parse [Topic] sections from help_content.md into a dictionary.
     topics = {}
     current_topic = None
     current_lines = []
 
+    def flush():
+        # Commit the active topic buffer into the topics map.
+        if current_topic is not None and current_topic:
+            topics[current_topic] = _render_placeholders("\n".join(current_lines).strip("\n"))
+
     for line in raw_text.splitlines():
         match = _SECTION_RE.match(line)
         if match:
-            if current_topic is not None:
-                topics[current_topic] = _render_placeholders("\n".join(current_lines).strip("\n"))
+            flush()
             current_topic = match.group(1).strip()
             current_lines = []
         elif current_topic is not None:
             current_lines.append(line)
 
-    if current_topic is not None:
-        topics[current_topic] = _render_placeholders("\n".join(current_lines).strip("\n"))
-
-    return {k: v for k, v in topics.items() if k}
+    flush()
+    return topics
 
 
-def strip_markdown_for_sizing(md_text):
-    """Approximate plain-text lines for dialog sizing without raw Markdown syntax."""
+def _strip_markdown_for_sizing(md_text):
+    # Approximate plain-text lines for dialog sizing without raw Markdown syntax.
     out = []
     in_fence = False
     for line in md_text.splitlines():
@@ -85,7 +102,7 @@ def strip_markdown_for_sizing(md_text):
         if in_fence:
             out.append(line)
             continue
-        heading_match = re.match(r"^#{1,6}\s+(.*)$", stripped)
+        heading_match = _HEADING_STRIP_RE.match(stripped)
         if heading_match:
             line = heading_match.group(1)
         line = _LINK_RE.sub(r"\1", line)
@@ -95,82 +112,38 @@ def strip_markdown_for_sizing(md_text):
 
 
 def load_help_topics():
-    """Load help topics from help_content.md."""
+    # Read and parse help topics from help_content.md.
     md_path = _find_help_md_path()
     with open(md_path, "r", encoding="utf-8") as f:
         return _parse_help_markdown(f.read())
 
 
 def get_help_topics():
-    """Lazily load and cache help topics from help_content.md."""
+    # Lazily load and cache help topics from help_content.md.
     global _HELP_TOPICS_CACHE
     if _HELP_TOPICS_CACHE is None:
         _HELP_TOPICS_CACHE = load_help_topics()
     return _HELP_TOPICS_CACHE
 
 
-class _HelpTopicsProxy(dict):
-    """Compatibility dict proxy that loads topics only on first access."""
-
-    _loaded = False
-
-    def _ensure_loaded(self):
-        if not self._loaded:
-            super().update(get_help_topics())
-            self._loaded = True
-
-    def __getitem__(self, key):
-        self._ensure_loaded()
-        return super().__getitem__(key)
-
-    def get(self, key, default=None):
-        self._ensure_loaded()
-        return super().get(key, default)
-
-    def keys(self):
-        self._ensure_loaded()
-        return super().keys()
-
-    def values(self):
-        self._ensure_loaded()
-        return super().values()
-
-    def items(self):
-        self._ensure_loaded()
-        return super().items()
-
-    def __iter__(self):
-        self._ensure_loaded()
-        return super().__iter__()
-
-    def __len__(self):
-        self._ensure_loaded()
-        return super().__len__()
-
-    def __contains__(self, key):
-        self._ensure_loaded()
-        return super().__contains__(key)
-
-
-HELP_TOPICS = _HelpTopicsProxy()
-
-
 class HelpDialog(tk.Toplevel):
+    # Two-pane help viewer rendering Markdown topics and clickable links.
     _INLINE_TOKEN_RE = re.compile(
         r"(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))"
     )
-    _HEADING_RE = re.compile(r"^(#{1,3})\s+(.*)$")
+    _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
     _BULLET_RE = re.compile(r"^\s*(?:[-*•])\s+(.*)$")
     _HR_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 
-    def __init__(self, parent, initial_topic="Getting Started"):
+    def __init__(self, parent, initial_topic="About The Todoist"):
+        # Build the topic list, Markdown text pane, and modal bindings.
         super().__init__(parent)
         self.title(f"{APP_NAME} - Help")
         self.resizable(False, False)
         self._link_urls = {}
         self._topics = get_help_topics()
 
-        sized_topics = [strip_markdown_for_sizing(t) for t in self._topics.values()]
+        sized_topics = [_strip_markdown_for_sizing(t) for t in self._topics.values()]
         all_lines = [line for t in sized_topics for line in t.splitlines()]
         max_cols = min(84, max([len(line) for line in all_lines] + [56]))
         max_rows = min(34, max([len(t.splitlines()) for t in sized_topics] + [18]))
@@ -214,6 +187,7 @@ class HelpDialog(tk.Toplevel):
         self.wait_window()
 
     def _configure_markdown_tags(self):
+        # Configure headings, inline styles, code blocks, quotes, bullets, and links.
         cinnamon = is_linux_mint_cinnamon()
         theme = LIGHT_THEME if cinnamon else get_theme_palette(self)
         code_bg = "#f0f2f5" if not theme["is_dark"] else theme["disabled_bg"]
@@ -222,47 +196,50 @@ class HelpDialog(tk.Toplevel):
         mono_family = MONO_FONT[0]
         mono_size = MONO_FONT[1] if len(MONO_FONT) > 1 else 10
 
-        self.content_text.tag_configure("h1", font=(mono_family, mono_size + 4, "bold"), spacing1=6, spacing3=6)
-        self.content_text.tag_configure("h2", font=(mono_family, mono_size + 2, "bold"), spacing1=10, spacing3=4)
-        self.content_text.tag_configure("h3", font=(mono_family, mono_size + 1, "bold"), spacing1=8, spacing3=2)
-        self.content_text.tag_configure("bold", font=(mono_family, mono_size, "bold"))
-        self.content_text.tag_configure("italic", font=(mono_family, mono_size, "italic"))
-        self.content_text.tag_configure(
-            "code_inline", font=MONO_FONT, background=code_bg, foreground=theme["dialog_fg"]
-        )
-        self.content_text.tag_configure(
-            "code_block",
-            font=MONO_FONT,
-            background=code_bg,
-            foreground=theme["dialog_fg"],
-            lmargin1=14,
-            lmargin2=14,
-            rmargin=14,
-            spacing1=4,
-            spacing3=6,
-        )
-        self.content_text.tag_configure(
-            "quote",
-            font=MONO_FONT,
-            foreground=theme["disabled_fg"],
-            lmargin1=16,
-            lmargin2=16,
-            borderwidth=0,
-            spacing1=2,
-            spacing3=4,
-        )
-        self.content_text.tag_configure("bullet", font=MONO_FONT, lmargin1=16, lmargin2=30, spacing1=1, spacing3=2)
-        self.content_text.tag_configure("hr", font=MONO_FONT, foreground=theme["disabled_fg"], spacing1=4, spacing3=6)
-        self.content_text.tag_configure("link", font=MONO_FONT, foreground=link_fg, underline=True)
+        tag_specs = {
+            "h1": {"font": (mono_family, mono_size + 4, "bold"), "spacing1": 6, "spacing3": 6},
+            "h2": {"font": (mono_family, mono_size + 2, "bold"), "spacing1": 10, "spacing3": 4},
+            "h3": {"font": (mono_family, mono_size + 1, "bold"), "spacing1": 8, "spacing3": 2},
+            "bold": {"font": (mono_family, mono_size, "bold")},
+            "italic": {"font": (mono_family, mono_size, "italic")},
+            "code_inline": {"font": MONO_FONT, "background": code_bg, "foreground": theme["dialog_fg"]},
+            "code_block": {
+                "font": MONO_FONT,
+                "background": code_bg,
+                "foreground": theme["dialog_fg"],
+                "lmargin1": 14,
+                "lmargin2": 14,
+                "rmargin": 14,
+                "spacing1": 4,
+                "spacing3": 6,
+            },
+            "quote": {
+                "font": MONO_FONT,
+                "foreground": theme["disabled_fg"],
+                "lmargin1": 16,
+                "lmargin2": 16,
+                "borderwidth": 0,
+                "spacing1": 2,
+                "spacing3": 4,
+            },
+            "bullet": {"font": MONO_FONT, "lmargin1": 16, "lmargin2": 30, "spacing1": 1, "spacing3": 2},
+            "hr": {"font": MONO_FONT, "foreground": theme["disabled_fg"], "spacing1": 4, "spacing3": 6},
+            "link": {"font": MONO_FONT, "foreground": link_fg, "underline": True},
+        }
+        for tag_name, cfg in tag_specs.items():
+            self.content_text.tag_configure(tag_name, **cfg)
+
         self.content_text.tag_bind("link", "<Enter>", lambda _e: self.content_text.configure(cursor="hand2"))
         self.content_text.tag_bind("link", "<Leave>", lambda _e: self.content_text.configure(cursor=""))
 
     def _on_select(self, _event=None):
+        # Display the help topic selected in the listbox.
         sel = self.topic_list.curselection()
         if sel:
             self._show_topic(self.topic_list.get(sel[0]))
 
     def _insert_inline(self, text, base_tags=()):
+        # Insert inline code, emphasis, and clickable links into the text pane.
         pos = 0
         for m in self._INLINE_TOKEN_RE.finditer(text):
             if m.start() > pos:
@@ -286,7 +263,16 @@ class HelpDialog(tk.Toplevel):
         if pos < len(text):
             self.content_text.insert(tk.END, text[pos:], base_tags)
 
+    def _append_line(self, text="", base_tags=(), prefix="", prefix_tags=None):
+        # Append a formatted line with optional prefix and inline markup.
+        if prefix:
+            self.content_text.insert(tk.END, prefix, prefix_tags or base_tags)
+        if text:
+            self._insert_inline(text, base_tags)
+        self.content_text.insert(tk.END, "\n")
+
     def _show_topic(self, topic):
+        # Render the selected Markdown help topic into the read-only text pane.
         raw = self._topics.get(topic, "")
         self._link_urls.clear()
 
@@ -322,28 +308,21 @@ class HelpDialog(tk.Toplevel):
 
             h_match = self._HEADING_RE.match(stripped)
             if h_match:
-                level = len(h_match.group(1))
+                level = min(3, len(h_match.group(1)))
                 tag = {1: "h1", 2: "h2", 3: "h3"}[level]
-                self._insert_inline(h_match.group(2).strip(), (tag,))
-                self.content_text.insert(tk.END, "\n")
+                self._append_line(h_match.group(2).strip(), (tag,))
                 continue
 
             if stripped.startswith(">"):
-                q_text = stripped[1:].lstrip()
-                self.content_text.insert(tk.END, "│ ", ("quote",))
-                self._insert_inline(q_text, ("quote",))
-                self.content_text.insert(tk.END, "\n")
+                self._append_line(stripped[1:].lstrip(), ("quote",), prefix="│ ")
                 continue
 
             b_match = self._BULLET_RE.match(line)
             if b_match:
-                self.content_text.insert(tk.END, "• ", ("bullet",))
-                self._insert_inline(b_match.group(1).strip(), ("bullet",))
-                self.content_text.insert(tk.END, "\n")
+                self._append_line(b_match.group(1).strip(), ("bullet",), prefix="• ")
                 continue
 
-            self._insert_inline(line)
-            self.content_text.insert(tk.END, "\n")
+            self._append_line(line)
 
         if in_fence and fence_lines:
             self.content_text.insert(tk.END, "\n".join(fence_lines) + "\n", ("code_block",))

@@ -1,8 +1,34 @@
-[Getting Started]
+[About The Todoist]
 # Welcome to {APP_TITLE_FULL}
 
-Todoist is a To-Do manager in the vain of Micrsoft To-Do. This app has been optimised
-to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Linux Systems.
+The Todoist is a To-Do manager in the vain of the old Microsoft To-Do program.
+
+I started this as a hobby project as when I was looking for a good To-Do manager that was free, and could be used on more than one Linux machine. I couldn't find one that had all the features I wanted.
+
+So in with that in mind the main aim for *The Todoist* is to create a To-Do manager that is fully featured, that can be used on multiple PC's running Linux and be without any features that are behind a subscription.
+
+I do use this myself, on Linux Mint 27 Cinnamon Edition, to manage the idea's I have for the programs I am writing.
+
+If you find a bug or want a feature added please leave a message on my GitHub page.
+
+https://github.com/KiraHerdman/Todoist
+
+*The .deb version has been tested on the following distros*
+
+ • Linux Mint 27 Cinnamon
+ • Debian 13 XFCE
+ • Ubuntu 26.04 LTS
+ • Zorin OS 18.2 Core
+
+*The Flatpak has been tested on the following systems*
+
+ • Linux Mint 27 Cinnamon
+ • Zorin OS 18.2 Core
+ • Fedora Workstation 45
+
+*Please note some features in the Flatpak verison might require additional permissions to work.*
+
+[Getting Started]
 
 *Creating a Task*
   • Choose File > New Task, or double-click a folder header to create a task with
@@ -30,8 +56,7 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
   • Completed tasks move to 'Complete' and set progress to 100%.
 
 *Deleting Items*
-  • Select a task or custom folder and use Edit > Delete Selected, or right-click
-    for a context menu.
+  • Select a task or custom folder and use Edit > Delete Selected, or right-click for a context menu.
 
 [Folders & View]
 
@@ -40,12 +65,10 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 *Folders and Icons*
   • Create custom folders (up to 50 characters) from File > New Folder.
 
-  • Use *Edit > Rename Folder* or right-click a custom folder to rename
-    it or change its icon.
+  • Use *Edit > Rename Folder* or right-click a custom folder to rename it or change its icon.
 
 *Protected and Reserved Folders/Views*
-  • 'General' and 'Complete' are built-in system folders and cannot be renamed
-    or deleted.
+  • 'General' and 'Complete' are built-in system folders and cannot be renamed or deleted.
   • 'All' is reserved as a view filter.
 
 *Drag and Drop*
@@ -53,8 +76,7 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
   • Drop a task onto a folder header to move it into that folder.
 
 *View, Search and Sorting*
-  • Changing folder via (View > Change Folder), searching, or sorting via
-    the View menu applies to only the current session.
+  • Changing folder via (View > Change Folder), searching, or sorting via the View menu applies to only the current session.
 
 [Due Dates & Alerts]
 
@@ -82,15 +104,13 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 # CSV Import & Export Format
 
 *Default Folder*
-  • CSV import and export dialogs default to your Documents
-    folder.
+  • CSV import and export dialogs default to your Documents folder.
 
 *Exporting File > Export to CSV*
   • Export all tasks or only tasks from a selected folder.
 
 *Importing File > Import from CSV*
-  • Importing replaces existing tasks and task attachments in the
-    active database with validated rows from the CSV file.
+  • Import a CVS file into the current database.
 
 *Expected CSV Columns (UTF-8 with header row)*
   • description : Required text, max 150 characters.
@@ -163,24 +183,29 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 
 *Database Backup and Restore*
   • Backup Database: Saves a backup copy of your data to a folder of your choosing.
-  • Import Database: Replaces your current data from a selected after saving a
-    backup copy of the current database in the current database location.
+  • Import Database: Replaces your current data from a selected after saving a backup copy of the current database in the current database location.
 
 *Database Storage Location*
-  • Allows you to move the current database to a new location e.g. a Nextcloud or
-    Dropbox sync folder so the same database can be used on multiple computers.
+  • Allows you to move the current database to a new location e.g. a Nextcloud or Dropbox sync folder so the same database can be used on multiple computers.
 
 *Syncing Tip*
-  • Close the app before syncing or opening the database on another computer.
-    The program will warn you if the current database is in use by
-    another copy of {APP_TITLE_FULL}.
+  • Close the app before syncing or opening the database on another computer. The program will warn you if the current database is in use by another copy of {APP_TITLE_FULL}.
 
 [Change Log]
 # Change Log
 
+*V2.0.0*
+
+ • Added markdown formatting in the notes section of the tasks.
+ • Added an option to sort manually, so you can drag and drop your tasks how you like.
+ • Fixed formatting problems in the print preview.
+ • Fixed when immporting a CSV it doesn't delete all the tasks in the currnet database.
+ • Changed the way the app is themed so it looks more consistent over the most popular Debian based Linux distributions.
+ • Code optimisations.
+
 *V1.2.2*
 
- • Fixed a bug when you created a new folder you chouldnt choose a custom icon for it.
+ • Fixed a bug where when you created a new folder you chouldn't choose a custom icon for it.
 
 *V1.2.1 (INTERNAL USE ONLY)*
 
@@ -190,8 +215,7 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 
 *V1.2.0 (INTERNAL ONLY)*
 
-  • Re-worked the print engine so the results are better formatted. Applied the
-    same logic to the print preview and export to PDF options as well.
+  • Re-worked the print engine so the results are better formatted. Applied the same logic to the print preview and export to PDF options as well.
   • Added an option to print directly from the print preview window.
   • Added the changelog into the help system.
   • The help system now uses markdown for better formatting.
@@ -199,16 +223,12 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
 
 *V1.1.4 (INTERNAL ONLY)*
 
-  • Fixed a bug in how The Todoest is compiled to a .deb file, which was slowing
-    down the program at startup and showing the busy cursor for about 10 seconds
-    after the program started.
+  • Fixed a bug in how The Todoest is compiled to a .deb file, which was slowing down the program at startup and showing the busy cursor for about 10 seconds after the program started.
   • More documentation in the help system, mainly the full GPLv3 Licence text.
 
 *V1.1.0 (INTERNAL ONLY)*
 
-  • Added an option to add 3 files, at no more than 2Mb each, to each task.
-    Also changed the main view to show if there are any files attached to a task
-    and show the number of files. If there are none it will show 0.
+  • Added an option to add 3 files, at no more than 2Mb each, to each task. Also changed the main view to show if there are any files attached to a task and show the number of files. If there are none it will show 0.
 
 *V1.0.6 (INTERNAL ONLY)*
 
@@ -231,8 +251,7 @@ to work on *Linux Mint Cinnamon Edition* but should work on any Debian based Lin
   • Added the Preferences Panel.
   • Added the right click menu to the main interface.
   • The app now remembers its position when closed.
-  • Changed a lot of the code so it went from a single file to multiple files
-    to make it easier to maintain.
+  • Changed a lot of the code so it went from a single file to multiple files to make it easier to maintain.
 
 *V0.6 (INTERNAL ONLY)*
 

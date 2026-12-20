@@ -1,12 +1,23 @@
-# The Todoist - Modal dialogs and attachment tooltip
+# The Todoist
 # Copyright (C) 2026 Kira Herdman
-# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# Read the full GPL at https://www.gnu.org/licenses/.
 
 from datetime import datetime
 import os
 import tempfile
 import tkinter as tk
-from tkinter import filedialog, font as tkfont, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from config_utils import (
     APP_NAME,
@@ -17,22 +28,19 @@ from config_utils import (
     DIALOG_FONT,
     DIALOG_HEADING_FONT,
     FOLDER_ICON_CHOICES,
-    LIGHT_THEME,
     MAX_ATTACHMENTS_PER_TASK,
     MAX_ATTACHMENT_BYTES,
     MAX_DESCRIPTION_LEN,
-    MAX_FOLDER_NAME_LEN,
     MAX_MORE_INFO_LEN,
-    MONO_FONT,
     SMALL_FONT,
-    apply_theme_to_widget,
+    apply_note_markdown_tags,
     check_program_for_file,
+    configure_note_markdown_tags,
     format_file_size,
     get_data_dir,
     get_default_db_path,
     get_default_icon_for_folder,
     get_documents_dir,
-    get_theme_palette,
     is_flatpak,
     is_linux_mint_cinnamon,
     make_modal,
@@ -40,25 +48,27 @@ from config_utils import (
     open_file_with_system_program,
     validate_folder_name,
 )
-from pdf_export import PAGE_H, PAGE_W, build_a4_pdf_scenes
+from theme import LIGHT_THEME, get_theme_palette
 
 
 class AttachmentTooltip:
+    # Hover tooltip controller for attachment listboxes.
     def __init__(self, widget):
         self.widget = widget
         self.tip_win = None
         self._after_id = None
         self._last_index = None
+        # Track pointer motion and teardown events to show or dismiss tooltips.
         self.widget.bind("<Motion>", self._on_motion, add="+")
-        self.widget.bind("<Leave>", self._on_leave, add="+")
-        self.widget.bind("<ButtonPress>", self._on_leave, add="+")
-        self.widget.bind("<Destroy>", self._on_destroy, add="+")
+        for seq in ("<Leave>", "<ButtonPress>", "<Destroy>"):
+            self.widget.bind(seq, self._on_leave, add="+")
 
     def _on_motion(self, event):
         if not hasattr(self.widget, "nearest"):
             return
         idx = self.widget.nearest(event.y)
         bbox = self.widget.bbox(idx) if idx >= 0 else None
+        # Schedule dismissal when the cursor leaves the vertical bounds of a row.
         if bbox is None or not (bbox[1] <= event.y <= bbox[1] + bbox[3]):
             if self._after_id is None:
                 self._after_id = self.widget.after(50, self.hide)
@@ -74,17 +84,9 @@ class AttachmentTooltip:
                 win.wm_overrideredirect(True)
                 win.wm_geometry(f"+{max(0, event.x_root + 14)}+{max(0, event.y_root + 14)}")
                 tk.Label(
-                    win,
-                    text=text,
-                    font=SMALL_FONT,
-                    justify=tk.LEFT,
-                    anchor=tk.W,
-                    background=theme["tooltip_bg"],
-                    foreground=theme["tooltip_fg"],
-                    relief=tk.SOLID,
-                    borderwidth=1,
-                    padx=8,
-                    pady=5,
+                    win, text=text, font=SMALL_FONT, justify=tk.LEFT, anchor=tk.W,
+                    background=theme["tooltip_bg"], foreground=theme["tooltip_fg"],
+                    relief=tk.SOLID, borderwidth=1, padx=8, pady=5,
                 ).pack()
                 self.tip_win = win
 
@@ -92,11 +94,8 @@ class AttachmentTooltip:
         self._last_index = None
         self.hide()
 
-    def _on_destroy(self, _event=None):
-        self._last_index = None
-        self.hide()
-
     def hide(self):
+        # Cancel any pending hide callback before destroying the tooltip window.
         if self._after_id is not None:
             try:
                 self.widget.after_cancel(self._after_id)
@@ -113,6 +112,7 @@ class AttachmentTooltip:
 
 
 class FirstBootSetupDialog(tk.Toplevel):
+    # Prompts the user on first run to create a new DB or pick an existing one.
     def __init__(self, parent):
         super().__init__(parent)
         self.title(f"Welcome to {APP_NAME}")
@@ -121,26 +121,13 @@ class FirstBootSetupDialog(tk.Toplevel):
 
         frame = ttk.Frame(self, padding=16)
         frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame, text=f"Welcome to {APP_TITLE_FULL}", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(0, 6)
-        )
+        ttk.Label(frame, text=f"Welcome to {APP_TITLE_FULL}", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 6))
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
-        ttk.Label(
-            frame,
-            text="Would you like to select an existing database or start a new database?",
-            font=DIALOG_BOLD_FONT,
-            wraplength=440,
-            justify=tk.LEFT,
-            anchor=tk.W,
-        ).pack(anchor=tk.W, pady=(0, 10))
+        ttk.Label(frame, text="Would you like to select an existing database or start a new database?", font=DIALOG_BOLD_FONT, wraplength=440, justify=tk.LEFT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 10))
 
         self.mode_var = tk.StringVar(value="new")
-        ttk.Radiobutton(frame, text="Start a new database", variable=self.mode_var, value="new").pack(
-            anchor=tk.W, pady=(0, 4)
-        )
-        ttk.Radiobutton(
-            frame, text="Select an existing database file...", variable=self.mode_var, value="existing"
-        ).pack(anchor=tk.W, pady=(0, 14))
+        ttk.Radiobutton(frame, text="Start a new database", variable=self.mode_var, value="new").pack(anchor=tk.W, pady=(0, 4))
+        ttk.Radiobutton(frame, text="Select an existing database file...", variable=self.mode_var, value="existing").pack(anchor=tk.W, pady=(0, 14))
 
         ttk.Button(frame, text="Continue", command=self._on_continue, width=11).pack(anchor=tk.E)
         self.bind("<Return>", lambda _e: self._on_continue())
@@ -154,10 +141,12 @@ class FirstBootSetupDialog(tk.Toplevel):
 
 
 class StatusDialog(tk.Toplevel):
+    # Displays a single-button status or error summary modal.
     def __init__(self, parent, title, heading, body, is_error=False):
         super().__init__(parent)
         self.title(title)
         self.resizable(False, False)
+        # Linux Mint Cinnamon renders native Tk label backgrounds more reliably without overrides.
         cinnamon = is_linux_mint_cinnamon()
         theme = LIGHT_THEME if cinnamon else get_theme_palette(parent)
 
@@ -166,34 +155,19 @@ class StatusDialog(tk.Toplevel):
         heading_kwargs = {} if cinnamon else {"bg": theme["dialog_bg"]}
         body_kwargs = {} if cinnamon else {"fg": theme["dialog_fg"], "bg": theme["dialog_bg"]}
 
-        tk.Label(
-            frame,
-            text=heading,
-            font=DIALOG_HEADING_FONT,
-            fg=theme["error_fg"] if is_error else theme["success_fg"],
-            anchor=tk.W,
-            justify=tk.LEFT,
-            **heading_kwargs,
-        ).pack(anchor=tk.W, pady=(0, 6))
+        tk.Label(frame, text=heading, font=DIALOG_HEADING_FONT, fg=theme["error_fg"] if is_error else theme["success_fg"], anchor=tk.W, justify=tk.LEFT, **heading_kwargs).pack(anchor=tk.W, pady=(0, 6))
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 8))
-        tk.Label(
-            frame,
-            text=body,
-            font=DIALOG_FONT,
-            wraplength=480,
-            justify=tk.LEFT,
-            **body_kwargs,
-        ).pack(anchor=tk.W, pady=(0, 12))
+        tk.Label(frame, text=body, font=DIALOG_FONT, wraplength=480, justify=tk.LEFT, **body_kwargs).pack(anchor=tk.W, pady=(0, 12))
         ttk.Button(frame, text="OK", command=self.destroy, width=10).pack(anchor=tk.E)
 
         self.bind("<Return>", lambda _e: self.destroy())
         self.bind("<Escape>", lambda _e: self.destroy())
-        apply_theme_to_widget(self, theme)
         make_modal(self, parent)
         self.wait_window()
 
 
 class StartupAttentionDialog(tk.Toplevel):
+    # Summarizes tasks due within 7 days or overdue grouped by folder.
     def __init__(self, parent, due_soon_entries, overdue_entries):
         super().__init__(parent)
         self.title("Tasks that need attention")
@@ -205,14 +179,10 @@ class StartupAttentionDialog(tk.Toplevel):
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
         for label, entries in (("Due within 7 days:", due_soon_entries), ("Overdue:", overdue_entries)):
-            ttk.Label(frame, text=label, font=DIALOG_BOLD_FONT).pack(
-                anchor=tk.W, pady=(4 if label == "Overdue:" else 0, 4)
-            )
+            ttk.Label(frame, text=label, font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(4 if label == "Overdue:" else 0, 4))
             if entries:
                 for folder_name, count in entries:
-                    ttk.Label(
-                        frame, text=f"  {folder_name}: {count}", font=DIALOG_FONT, wraplength=540, justify=tk.LEFT
-                    ).pack(anchor=tk.W, pady=(0, 2))
+                    ttk.Label(frame, text=f"  {folder_name}: {count}", font=DIALOG_FONT, wraplength=540, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 2))
             else:
                 ttk.Label(frame, text="  None", font=DIALOG_FONT).pack(anchor=tk.W, pady=(0, 2))
 
@@ -224,6 +194,7 @@ class StartupAttentionDialog(tk.Toplevel):
 
 
 class ScopeSelectionDialog(tk.Toplevel):
+    # Lets the user choose between all tasks or a single folder for export/printing.
     def __init__(self, parent, title, heading, all_label, folder_label, folders, action_buttons):
         super().__init__(parent)
         self.title(title)
@@ -238,35 +209,27 @@ class ScopeSelectionDialog(tk.Toplevel):
         ttk.Label(frame, text="Choose scope:", font=DIALOG_BOLD_FONT).pack(anchor=tk.W, pady=(0, 6))
 
         self.mode_var = tk.StringVar(value="all")
-        ttk.Radiobutton(frame, text=all_label, variable=self.mode_var, value="all", command=self._sync_combo).pack(
-            anchor=tk.W, pady=3
-        )
+        ttk.Radiobutton(frame, text=all_label, variable=self.mode_var, value="all", command=self._sync_combo).pack(anchor=tk.W, pady=3)
 
         row = ttk.Frame(frame)
         row.pack(anchor=tk.W, pady=(4, 10))
-        ttk.Radiobutton(row, text=folder_label, variable=self.mode_var, value="folder", command=self._sync_combo).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
+        ttk.Radiobutton(row, text=folder_label, variable=self.mode_var, value="folder", command=self._sync_combo).pack(side=tk.LEFT, padx=(0, 8))
         self.folder_var = tk.StringVar(value=folder_list[0])
-        self.folder_combo = ttk.Combobox(
-            row, textvariable=self.folder_var, values=folder_list, state="disabled", font=DIALOG_FONT, width=26
-        )
+        self.folder_combo = ttk.Combobox(row, textvariable=self.folder_var, values=folder_list, state="disabled", font=DIALOG_FONT, width=26)
         self.folder_combo.pack(side=tk.LEFT)
 
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(2, 10))
         btns = ttk.Frame(frame)
         btns.pack(fill=tk.X)
-
         for text, width, callback, side in action_buttons:
-            ttk.Button(btns, text=text, width=width, command=lambda cb=callback: cb(self)).pack(
-                side=side, padx=(0, 6) if side == tk.LEFT else 0
-            )
+            ttk.Button(btns, text=text, width=width, command=lambda cb=callback: cb(self)).pack(side=side, padx=(0, 6) if side == tk.LEFT else 0)
 
         self.bind("<Escape>", lambda _e: self.destroy())
         make_modal(self, parent)
         self.wait_window()
 
     def _sync_combo(self):
+        # Enable the folder selector only when folder scope is chosen.
         self.folder_combo.configure(state="readonly" if self.mode_var.get() == "folder" else "disabled")
 
     def get_scope(self):
@@ -279,319 +242,9 @@ class ScopeSelectionDialog(tk.Toplevel):
         return "All"
 
 
-def _rgb_to_hex(rgb):
-    r, g, b = (max(0, min(255, int(round(c * 255.0)))) for c in rgb)
-    return f"#{r:02x}{g:02x}{b:02x}"
-
-
-def _resolve_tk_family(root, candidates, fallback):
-    try:
-        available = {f.lower(): f for f in tkfont.families(root)}
-    except tk.TclError:
-        return fallback
-    for name in candidates:
-        matched = available.get(name.lower())
-        if matched:
-            return matched
-    return fallback
-
-
-class PrintPreviewDialog(tk.Toplevel):
-    SCALE = 0.95
-
-    def __init__(
-        self,
-        parent,
-        sections=None,
-        scope_label="All Tasks",
-        report_text=None,
-        on_print=None,
-        on_save_pdf=None,
-    ):
-        super().__init__(parent)
-        self.withdraw()
-        self.title("Print Preview")
-        self.resizable(False, True)
-        self.on_print = on_print
-        self.on_save_pdf = on_save_pdf
-        self._report_text = report_text
-
-        self._sans_family = _resolve_tk_family(
-            self, ("DejaVu Sans", "Liberation Sans", "Noto Sans", "Helvetica", "Arial"), "TkDefaultFont"
-        )
-        self._mono_family = _resolve_tk_family(
-            self, ("DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", MONO_FONT[0], "Courier"), "TkFixedFont"
-        )
-
-        if sections is not None:
-            self.scenes = build_a4_pdf_scenes(sections, scope_label=scope_label)
-        else:
-            self.scenes = []
-        self.page_index = 0
-
-        frame = ttk.Frame(self, padding=12)
-        frame.pack(fill=tk.BOTH, expand=True)
-
-        nav_row = ttk.Frame(frame)
-        nav_row.pack(fill=tk.X, pady=(0, 8))
-        self.prev_btn = ttk.Button(nav_row, text="< Previous", command=self._prev_page, width=12)
-        self.prev_btn.pack(side=tk.LEFT)
-        self.page_label_var = tk.StringVar()
-        ttk.Label(nav_row, textvariable=self.page_label_var, font=DIALOG_BOLD_FONT).pack(side=tk.LEFT, padx=12)
-        self.next_btn = ttk.Button(nav_row, text="Next >", command=self._next_page, width=12)
-        self.next_btn.pack(side=tk.LEFT)
-        self.print_btn = ttk.Button(
-            nav_row,
-            text="Print",
-            command=self._on_print,
-            width=12,
-            state=tk.NORMAL if callable(self.on_print) else tk.DISABLED,
-        )
-        self.print_btn.pack(side=tk.RIGHT)
-        self.save_pdf_btn = ttk.Button(
-            nav_row,
-            text="Save as PDF",
-            command=self._on_save_pdf,
-            width=14,
-            state=tk.NORMAL if callable(self.on_save_pdf) else tk.DISABLED,
-        )
-        self.save_pdf_btn.pack(side=tk.RIGHT, padx=(0, 6))
-
-        canvas_w = max(200, int(round(PAGE_W * self.SCALE)))
-        canvas_h = max(200, int(round(PAGE_H * self.SCALE)))
-
-        screen_h = self.winfo_screenheight()
-        max_canvas_h = max(320, min(canvas_h, screen_h - 170))
-
-        canvas_frame = ttk.Frame(frame)
-        canvas_frame.pack(fill=tk.BOTH, expand=True)
-        self.canvas = tk.Canvas(
-            canvas_frame,
-            width=canvas_w,
-            height=max_canvas_h,
-            background="#d0d5dd",
-            highlightthickness=1,
-            highlightbackground="#9aa4b2",
-            scrollregion=(0, 0, canvas_w, canvas_h),
-        )
-        scroll = ttk.Scrollbar(canvas_frame, orient=tk.VERTICAL, command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scroll.set)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        if canvas_h > max_canvas_h:
-            scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self._render_page()
-
-        ttk.Button(frame, text="Close", command=self.destroy, width=10).pack(anchor=tk.E, pady=(10, 0))
-        self.bind("<Left>", lambda _e: self._prev_page())
-        self.bind("<Prior>", lambda _e: self._prev_page())
-        self.bind("<Right>", lambda _e: self._next_page())
-        self.bind("<Next>", lambda _e: self._next_page())
-        self.bind("<Escape>", lambda _e: self.destroy())
-        self.protocol("WM_DELETE_WINDOW", self.destroy)
-
-        self.update_idletasks()
-        self.deiconify()
-        self.lift()
-        make_modal(self, parent)
-        self.wait_window()
-
-    def _on_print(self):
-        if callable(self.on_print):
-            self.on_print(self)
-
-    def _on_save_pdf(self):
-        if callable(self.on_save_pdf):
-            self.on_save_pdf(self)
-
-    def _prev_page(self):
-        if self.page_index > 0:
-            self.page_index -= 1
-            self._render_page()
-
-    def _next_page(self):
-        if self.page_index + 1 < len(self.scenes):
-            self.page_index += 1
-            self._render_page()
-
-    def _make_canvas_font(self, font_key, pt_size):
-        px = max(8, int(round(pt_size * self.SCALE)))
-        if font_key == "bold":
-            return (self._sans_family, -px, "bold")
-        if font_key == "mono":
-            return (self._mono_family, -px)
-        return (self._sans_family, -px)
-
-    def _render_page(self):
-        s = self.SCALE
-        page_w = PAGE_W * s
-        page_h = PAGE_H * s
-        self.canvas.delete("all")
-        self.canvas.configure(scrollregion=(0, 0, page_w, page_h))
-
-        self.canvas.create_rectangle(0, 0, page_w, page_h, fill="#ffffff", outline="")
-
-        if self._report_text is not None and not self.scenes:
-            self.canvas.create_text(
-                16,
-                16,
-                anchor=tk.NW,
-                text=self._report_text,
-                font=(self._mono_family, -11),
-                width=max(60, int(page_w - 32)),
-                fill="#111111",
-            )
-            self.prev_btn.configure(state=tk.DISABLED)
-            self.next_btn.configure(state=tk.DISABLED)
-            self.page_label_var.set("Text Preview")
-            self.canvas.yview_moveto(0.0)
-            return
-
-        if not self.scenes:
-            self.canvas.create_text(
-                page_w * 0.5,
-                page_h * 0.5,
-                anchor=tk.CENTER,
-                text="No pages to preview.",
-                font=DIALOG_BOLD_FONT,
-                fill="#4a5568",
-            )
-            self.page_label_var.set("Page 0 of 0")
-            self.prev_btn.configure(state=tk.DISABLED)
-            self.next_btn.configure(state=tk.DISABLED)
-            self.canvas.yview_moveto(0.0)
-            return
-
-        self.page_index = max(0, min(self.page_index, len(self.scenes) - 1))
-        scene = self.scenes[self.page_index]
-        self.page_label_var.set(f"Page {scene.page_num} of {scene.total_pages}")
-        self.prev_btn.configure(state=tk.NORMAL if self.page_index > 0 else tk.DISABLED)
-        self.next_btn.configure(state=tk.NORMAL if self.page_index + 1 < len(self.scenes) else tk.DISABLED)
-
-        for x, y_top, w, h, fill, stroke, lw in scene.rects:
-            fill_hex = _rgb_to_hex(fill) if fill else ""
-            outline_hex = _rgb_to_hex(stroke) if stroke else ""
-            self.canvas.create_rectangle(
-                x * s,
-                y_top * s,
-                (x + w) * s,
-                (y_top + h) * s,
-                fill=fill_hex,
-                outline=outline_hex,
-                width=max(1.0, lw * s) if stroke else 0,
-            )
-
-        for x1, y1_top, x2, y2_top, color, lw in scene.lines:
-            self.canvas.create_line(
-                x1 * s,
-                y1_top * s,
-                x2 * s,
-                y2_top * s,
-                fill=_rgb_to_hex(color),
-                width=max(1.0, lw * s),
-            )
-
-        badge_font = self._make_canvas_font("bold", 7.8)
-        for x, y_top, label, fg, bg, width, height in scene.badges:
-            bx1 = x * s
-            by1 = y_top * s
-            bx2 = (x + width) * s
-            by2 = (y_top + height) * s
-            self.canvas.create_rectangle(
-                bx1,
-                by1,
-                bx2,
-                by2,
-                fill=_rgb_to_hex(bg),
-                outline=_rgb_to_hex(fg),
-                width=1,
-            )
-            self.canvas.create_text(
-                (bx1 + bx2) * 0.5,
-                (by1 + by2) * 0.5,
-                anchor=tk.CENTER,
-                text=str(label or ""),
-                font=badge_font,
-                fill=_rgb_to_hex(fg),
-            )
-
-        for x, y_top, checked in scene.checkboxes:
-            size = 9.5
-            if checked:
-                self.canvas.create_rectangle(
-                    x * s,
-                    y_top * s,
-                    (x + size) * s,
-                    (y_top + size) * s,
-                    fill="#1c7a45",
-                    outline="#1c7a45",
-                )
-                self.canvas.create_line(
-                    (x + 2.0) * s,
-                    (y_top + 5.2) * s,
-                    (x + 4.0) * s,
-                    (y_top + 7.3) * s,
-                    (x + 7.5) * s,
-                    (y_top + 2.4) * s,
-                    fill="#ffffff",
-                    width=max(1.5, 1.4 * s),
-                )
-            else:
-                self.canvas.create_rectangle(
-                    x * s,
-                    y_top * s,
-                    (x + size) * s,
-                    (y_top + size) * s,
-                    fill="#ffffff",
-                    outline="#8c99a8",
-                )
-
-        for x, y_top, pct, width, height in scene.bars:
-            self.canvas.create_rectangle(
-                x * s,
-                y_top * s,
-                (x + width) * s,
-                (y_top + height) * s,
-                fill="#e8edf5",
-                outline="#c2ccd9",
-            )
-            if pct > 0:
-                fill_w = max(2.0, width * (pct / 100.0))
-                bar_hex = "#1c7a45" if pct == 100 else "#2166b8"
-                self.canvas.create_rectangle(
-                    x * s,
-                    y_top * s,
-                    (x + fill_w) * s,
-                    (y_top + height) * s,
-                    fill=bar_hex,
-                    outline="",
-                )
-
-        for x, y_top, value, font_key, size, color in scene.texts:
-            self.canvas.create_text(
-                x * s,
-                y_top * s,
-                anchor=tk.NW,
-                text=value,
-                font=self._make_canvas_font(font_key, size),
-                fill=_rgb_to_hex(color),
-            )
-
-        self.canvas.yview_moveto(0.0)
-
-
 class PreferencesDialog(tk.Toplevel):
-    def __init__(
-        self,
-        parent,
-        folders,
-        current_prefs,
-        current_db_path,
-        on_backup_db,
-        on_import_db,
-        on_change_db_path,
-        on_change_prefs,
-    ):
+    # Configures startup behavior, sorting, backup/import, and database path.
+    def __init__(self, parent, folders, current_prefs, current_db_path, on_backup_db, on_import_db, on_change_db_path, on_change_prefs):
         super().__init__(parent)
         self.title("Preferences")
         self.resizable(False, False)
@@ -606,20 +259,12 @@ class PreferencesDialog(tk.Toplevel):
         ttk.Label(frame, text="Preferences", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 6))
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(frame, text="Folder state when program opens:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(0, 4)
-        )
+        ttk.Label(frame, text="Folder state when program opens:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         self.startup_folders_var = tk.StringVar(value=current_prefs.get("startup_folder_state", "open"))
         state_row = ttk.Frame(frame)
         state_row.pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
-        for label, val in (
-            ("Open all folders", "open"),
-            ("Close all folders", "closed"),
-            ("Remember last state", "remember"),
-        ):
-            ttk.Radiobutton(
-                state_row, text=label, variable=self.startup_folders_var, value=val, command=self._apply_live
-            ).pack(side=tk.LEFT, padx=(0, 12))
+        for label, val in (("Open all folders", "open"), ("Close all folders", "closed"), ("Remember last state", "remember")):
+            ttk.Radiobutton(state_row, text=label, variable=self.startup_folders_var, value=val, command=self._apply_live).pack(side=tk.LEFT, padx=(0, 12))
 
         folder_options = ["All"] + list(folders)
         default_view = current_prefs.get("default_folder_view", "All")
@@ -627,80 +272,43 @@ class PreferencesDialog(tk.Toplevel):
             default_view = "All"
         view_row = ttk.Frame(frame)
         view_row.pack(fill=tk.X, pady=(0, 10))
-        ttk.Label(view_row, text="Default folder view on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(
-            side=tk.LEFT, padx=(0, 10)
-        )
+        ttk.Label(view_row, text="Default folder view on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(side=tk.LEFT, padx=(0, 10))
         self.default_view_var = tk.StringVar(value=default_view)
-        view_combo = ttk.Combobox(
-            view_row,
-            textvariable=self.default_view_var,
-            values=folder_options,
-            state="readonly",
-            font=DIALOG_FONT,
-            width=26,
-        )
+        view_combo = ttk.Combobox(view_row, textvariable=self.default_view_var, values=folder_options, state="readonly", font=DIALOG_FONT, width=26)
         view_combo.pack(side=tk.LEFT)
         view_combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_live())
 
-        ttk.Label(frame, text="Default sort order on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(0, 4)
-        )
+        ttk.Label(frame, text="Default sort order on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         self.default_sort_var = tk.StringVar(value=current_prefs.get("default_sort_by", "date"))
         sort_row = ttk.Frame(frame)
         sort_row.pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
-        for label, val in (("Sort by Due Date", "date"), ("Sort by Progress", "progress")):
-            ttk.Radiobutton(
-                sort_row, text=label, variable=self.default_sort_var, value=val, command=self._apply_live
-            ).pack(side=tk.LEFT, padx=(0, 16))
+        for label, val in (("Sort by Due Date", "date"), ("Sort by Progress", "progress"), ("Sort Manually", "none")):
+            ttk.Radiobutton(sort_row, text=label, variable=self.default_sort_var, value=val, command=self._apply_live).pack(side=tk.LEFT, padx=(0, 16))
 
         ttk.Label(frame, text="Startup reminders:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         self.show_alert_var = tk.BooleanVar(value=bool(current_prefs.get("show_startup_alert", True)))
-        ttk.Checkbutton(
-            frame,
-            text="Show alert box for <7 days and overdue tasks when program opens",
-            variable=self.show_alert_var,
-            command=self._apply_live,
-        ).pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
+        ttk.Checkbutton(frame, text="Show alert box for <7 days and overdue tasks when program opens", variable=self.show_alert_var, command=self._apply_live).pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
 
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(2, 10))
-        ttk.Label(frame, text="Database Backup and Restore:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(0, 6)
-        )
+        ttk.Label(frame, text="Database Backup and Restore:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 6))
         db_row = ttk.Frame(frame)
         db_row.pack(anchor=tk.W, padx=(10, 0), pady=(0, 12))
-        ttk.Button(db_row, text="Backup Database...", command=lambda: self.on_backup_db(parent_win=self), width=18).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
-        ttk.Button(db_row, text="Import Database...", command=lambda: self.on_import_db(parent_win=self), width=18).pack(
-            side=tk.LEFT
-        )
+        ttk.Button(db_row, text="Backup Database...", command=lambda: self.on_backup_db(parent_win=self), width=18).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(db_row, text="Import Database...", command=lambda: self.on_import_db(parent_win=self), width=18).pack(side=tk.LEFT)
 
-        ttk.Label(
-            frame, text="Database Storage Location (e.g. Nextcloud folder):", font=DIALOG_BOLD_FONT, anchor=tk.W
-        ).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(frame, text="Database Storage Location (e.g. Nextcloud folder):", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         loc_row = ttk.Frame(frame)
         loc_row.pack(fill=tk.X, padx=(10, 0), pady=(0, 4))
-        ttk.Entry(loc_row, textvariable=self.db_path_var, font=DIALOG_FONT, state="readonly", width=48).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6)
-        )
-        ttk.Button(loc_row, text="Choose...", command=self._choose_db_location, width=10).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Button(
-            loc_row, text="Reset Default", command=lambda: self._apply_db_location(get_default_db_path()), width=12
-        ).pack(side=tk.LEFT)
+        ttk.Entry(loc_row, textvariable=self.db_path_var, font=DIALOG_FONT, state="readonly", width=48).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        ttk.Button(loc_row, text="Choose...", command=self._choose_db_location, width=10).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(loc_row, text="Reset Default", command=lambda: self._apply_db_location(get_default_db_path()), width=12).pack(side=tk.LEFT)
 
         tip_text = (
             "Tip: In Flatpak, custom sync folders need filesystem permission granted."
             if is_flatpak()
             else "Tip: Close the app before syncing or opening the database on another computer."
         )
-        ttk.Label(
-            frame,
-            text=tip_text,
-            font=SMALL_FONT,
-            anchor=tk.W,
-        ).pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
+        ttk.Label(frame, text=tip_text, font=SMALL_FONT, anchor=tk.W).pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
 
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
         ttk.Button(frame, text="Close", command=self._on_close, width=10).pack(anchor=tk.E)
@@ -732,11 +340,12 @@ class PreferencesDialog(tk.Toplevel):
         return {
             "startup_folder_state": self.startup_folders_var.get(),
             "default_folder_view": self.default_view_var.get() or "All",
-            "default_sort_by": sort_val if sort_val in ("date", "progress") else "date",
+            "default_sort_by": sort_val if sort_val in ("date", "progress", "none") else "date",
             "show_startup_alert": self.show_alert_var.get(),
         }
 
     def _apply_live(self):
+        # Persist preference edits immediately so the main window reflects them.
         if self.on_change_prefs:
             self.on_change_prefs(self._collect_prefs())
 
@@ -746,6 +355,7 @@ class PreferencesDialog(tk.Toplevel):
 
 
 class AboutDialog(tk.Toplevel):
+    # Shows version, licensing, and active SQLite database metadata.
     def __init__(self, parent, db_full_path, db_size_kb, task_count, icon_path=None):
         super().__init__(parent)
         self.title(f"About {APP_NAME}")
@@ -766,21 +376,13 @@ class AboutDialog(tk.Toplevel):
         title_col = ttk.Frame(header_row)
         title_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         ttk.Label(title_col, text=f"{APP_NAME} ({APP_VERSION})", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W)
-        ttk.Label(title_col, text="Copyright © 2026 Kira Herdman", font=SMALL_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(4, 0)
-        )
-        ttk.Label(
-            title_col, text="Licensed under the GNU General Public License v3 (GPLv3).", font=SMALL_FONT, anchor=tk.W
-        ).pack(anchor=tk.W, pady=(2, 0))
+        ttk.Label(title_col, text="Copyright © 2026 Kira Herdman", font=SMALL_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(4, 0))
+        ttk.Label(title_col, text="Licensed under the GNU General Public License v3 (GPLv3).", font=SMALL_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(2, 0))
 
         ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
-        ttk.Label(frame, text="Database Information", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(
-            anchor=tk.W, pady=(2, 4)
-        )
+        ttk.Label(frame, text="Database Information", font=DIALOG_HEADING_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(2, 4))
         info = f"Database Path: {db_full_path}\nFile Size: {db_size_kb} KB\nTotal Tasks Stored: {task_count}"
-        ttk.Label(frame, text=info, font=DIALOG_FONT, justify=tk.LEFT, anchor=tk.W, wraplength=480).pack(
-            anchor=tk.W, pady=(0, 10)
-        )
+        ttk.Label(frame, text=info, font=DIALOG_FONT, justify=tk.LEFT, anchor=tk.W, wraplength=480).pack(anchor=tk.W, pady=(0, 10))
         ttk.Button(frame, text="Close", command=self.destroy, width=10).pack(anchor=tk.E)
 
         self.bind("<Return>", lambda _e: self.destroy())
@@ -805,6 +407,7 @@ class AboutDialog(tk.Toplevel):
 
 
 class FolderEditorDialog(tk.Toplevel):
+    # Creates a new folder or edits an existing folder's name and icon.
     def __init__(self, parent, folders, get_icon_fn, preselected_folder=None, mode="edit"):
         super().__init__(parent)
         self.mode = mode if mode in ("edit", "create") else "edit"
@@ -824,22 +427,17 @@ class FolderEditorDialog(tk.Toplevel):
         start_idx = 0
         if not is_create:
             ttk.Label(frame, text="Select a folder:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
-            self.listbox = tk.Listbox(
-                frame, font=DIALOG_FONT, width=40, height=min(8, max(3, len(self.folders))), exportselection=False
-            )
+            self.listbox = tk.Listbox(frame, font=DIALOG_FONT, width=40, height=min(8, max(3, len(self.folders))), exportselection=False)
             for f in self.folders:
                 self.listbox.insert(tk.END, f"{get_icon_fn(f)}  {f}")
-
             start_idx = self.folders.index(preselected_folder) if preselected_folder in self.folders else 0
             self.listbox.selection_set(start_idx)
             self.listbox.pack(fill=tk.X, pady=(0, 10))
         else:
             self.listbox = None
 
-        ttk.Label(
-            frame, text=f"Folder name (max {MAX_FOLDER_NAME_LEN} chars):", font=DIALOG_BOLD_FONT, anchor=tk.W
-        ).pack(anchor=tk.W, pady=(0, 4))
-        initial_name = "" if is_create else self.folders[start_idx][:MAX_FOLDER_NAME_LEN]
+        ttk.Label(frame, text="Folder name:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
+        initial_name = "" if is_create else self.folders[start_idx]
         self.name_var = tk.StringVar(value=initial_name)
         name_entry = ttk.Entry(frame, textvariable=self.name_var, font=DIALOG_FONT, width=40)
         name_entry.pack(fill=tk.X, pady=(0, 10))
@@ -853,9 +451,7 @@ class FolderEditorDialog(tk.Toplevel):
         if start_icon not in choices:
             choices.insert(0, start_icon)
         self.icon_var = tk.StringVar(value=start_icon)
-        self.icon_combo = ttk.Combobox(
-            icon_row, textvariable=self.icon_var, values=choices, state="readonly", font=("Arial", 12), width=8
-        )
+        self.icon_combo = ttk.Combobox(icon_row, textvariable=self.icon_var, values=choices, state="readonly", font=("Arial", 12), width=8)
         self.icon_combo.pack(side=tk.LEFT, padx=(0, 10))
 
         self.preview_var = tk.StringVar(value=f"{self.icon_var.get()} {self.name_var.get().strip()}")
@@ -879,17 +475,8 @@ class FolderEditorDialog(tk.Toplevel):
         self.wait_window()
 
     def _on_change(self, *_args):
-        if self._updating_name:
-            return
-        val = self.name_var.get()
-        if len(val) > MAX_FOLDER_NAME_LEN:
-            self._updating_name = True
-            try:
-                val = val[: MAX_FOLDER_NAME_LEN]
-                self.name_var.set(val)
-            finally:
-                self._updating_name = False
-        self.preview_var.set(f"{self.icon_var.get()} {val.strip()}")
+        if not self._updating_name:
+            self.preview_var.set(f"{self.icon_var.get()} {self.name_var.get().strip()}")
 
     def _on_select(self, get_icon_fn):
         if self.listbox is None:
@@ -898,7 +485,7 @@ class FolderEditorDialog(tk.Toplevel):
         if not sel:
             return
         fname = self.folders[sel[0]]
-        self.name_var.set(fname[:MAX_FOLDER_NAME_LEN])
+        self.name_var.set(fname)
         ficon = get_icon_fn(fname)
         vals = list(self.icon_combo["values"])
         if ficon not in vals:
@@ -912,9 +499,7 @@ class FolderEditorDialog(tk.Toplevel):
             messagebox.showwarning("Invalid Folder", err, parent=self)
             return
         if new_name in {"General", "Complete"}:
-            messagebox.showwarning(
-                "Protected Name", "'General' and 'Complete' are reserved system folders.", parent=self
-            )
+            messagebox.showwarning("Protected Name", "'General' and 'Complete' are reserved system folders.", parent=self)
             return
         chosen_icon = self.icon_var.get().strip() or get_default_icon_for_folder(new_name)
 
@@ -927,23 +512,13 @@ class FolderEditorDialog(tk.Toplevel):
         if not sel:
             messagebox.showwarning("No Selection", "Please select a folder from the list.", parent=self)
             return
-        old_name = self.folders[sel[0]]
-        self.result = (old_name, new_name, chosen_icon)
+        self.result = (self.folders[sel[0]], new_name, chosen_icon)
         self.destroy()
 
 
 class TaskDialog(tk.Toplevel):
-    def __init__(
-        self,
-        parent,
-        title,
-        folders,
-        default_folder="General",
-        initial_data=None,
-        on_add_folder=None,
-        initial_attachments=None,
-        on_temp_file=None,
-    ):
+    # Creates or edits a task, its Markdown notes, and its file attachments.
+    def __init__(self, parent, title, folders, default_folder="General", initial_data=None, on_add_folder=None, initial_attachments=None, on_temp_file=None):
         super().__init__(parent)
         self.title(title)
         self.resizable(False, False)
@@ -974,14 +549,10 @@ class TaskDialog(tk.Toplevel):
         frame.pack(fill=tk.BOTH, expand=True)
         frame.columnconfigure(1, weight=1)
 
-        ttk.Label(frame, text=title, font=DIALOG_HEADING_FONT, anchor=tk.W).grid(
-            row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 4)
-        )
+        ttk.Label(frame, text=title, font=DIALOG_HEADING_FONT, anchor=tk.W).grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 4))
         ttk.Separator(frame, orient=tk.HORIZONTAL).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
-        ttk.Label(frame, text="Description (max 150):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=2, column=0, sticky=tk.NW, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Description (max 150):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=2, column=0, sticky=tk.NW, pady=3, padx=(0, 10))
         desc_box = ttk.Frame(frame)
         desc_box.grid(row=2, column=1, sticky="ew", pady=3)
         desc_box.columnconfigure(0, weight=1)
@@ -992,67 +563,39 @@ class TaskDialog(tk.Toplevel):
         self.desc_count_var = tk.StringVar(value=f"{len(self.desc_var.get())}/{MAX_DESCRIPTION_LEN}")
         ttk.Label(desc_box, textvariable=self.desc_count_var, font=SMALL_FONT).grid(row=1, column=0, sticky=tk.E)
 
-        ttk.Label(frame, text="Folder:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=3, column=0, sticky=tk.W, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Folder:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=3, column=0, sticky=tk.W, pady=3, padx=(0, 10))
         folder_row = ttk.Frame(frame)
         folder_row.grid(row=3, column=1, sticky=tk.W, pady=3)
         self.folder_var = tk.StringVar(value=folder_val)
-        self.folder_combo = ttk.Combobox(
-            folder_row, textvariable=self.folder_var, values=folder_list, state="readonly", font=DIALOG_FONT, width=30
-        )
+        self.folder_combo = ttk.Combobox(folder_row, textvariable=self.folder_var, values=folder_list, state="readonly", font=DIALOG_FONT, width=30)
         self.folder_combo.pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(folder_row, text="+ New Folder", command=self._add_folder_inline, width=12).pack(side=tk.LEFT)
 
-        ttk.Label(frame, text="Progress (%):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=4, column=0, sticky=tk.W, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Progress (%):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=4, column=0, sticky=tk.W, pady=3, padx=(0, 10))
         prog_opts = sorted({str(i) for i in range(0, 101, 10)} | {prog_val}, key=int)
         self.prog_var = tk.StringVar(value=prog_val)
-        ttk.Combobox(
-            frame, textvariable=self.prog_var, values=prog_opts, state="readonly", font=DIALOG_FONT, width=12
-        ).grid(row=4, column=1, sticky=tk.W, pady=3)
+        ttk.Combobox(frame, textvariable=self.prog_var, values=prog_opts, state="readonly", font=DIALOG_FONT, width=12).grid(row=4, column=1, sticky=tk.W, pady=3)
 
-        ttk.Label(frame, text="Priority:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=5, column=0, sticky=tk.W, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Priority:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=5, column=0, sticky=tk.W, pady=3, padx=(0, 10))
         prio_row = ttk.Frame(frame)
         prio_row.grid(row=5, column=1, sticky=tk.W, pady=3)
         self.prio_var = tk.StringVar(value=prio_val)
         for p in ("Low", "Medium", "High"):
             ttk.Radiobutton(prio_row, text=p, variable=self.prio_var, value=p).pack(side=tk.LEFT, padx=(0, 14))
 
-        ttk.Label(frame, text="Due Date (DD-MM-YYYY):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=6, column=0, sticky=tk.W, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Due Date (DD-MM-YYYY):", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=6, column=0, sticky=tk.W, pady=3, padx=(0, 10))
         self.due_var = tk.StringVar(value=due_val)
         ttk.Entry(frame, textvariable=self.due_var, font=DIALOG_FONT, width=18).grid(row=6, column=1, sticky=tk.W, pady=3)
 
-        ttk.Label(frame, text="Completed:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=7, column=0, sticky=tk.W, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="Completed:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=7, column=0, sticky=tk.W, pady=3, padx=(0, 10))
         self.comp_var = tk.BooleanVar(value=comp_val)
-        ttk.Checkbutton(frame, variable=self.comp_var, command=self._on_completed_toggled).grid(
-            row=7, column=1, sticky=tk.W, pady=3
-        )
+        ttk.Checkbutton(frame, variable=self.comp_var, command=self._on_completed_toggled).grid(row=7, column=1, sticky=tk.W, pady=3)
 
-        ttk.Label(frame, text="More Information:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(
-            row=8, column=0, sticky=tk.NW, pady=3, padx=(0, 10)
-        )
+        ttk.Label(frame, text="More Information:", font=DIALOG_BOLD_FONT, anchor=tk.W).grid(row=8, column=0, sticky=tk.NW, pady=3, padx=(0, 10))
         more_box = ttk.Frame(frame)
         more_box.grid(row=8, column=1, sticky="ew", pady=3)
         more_box.columnconfigure(0, weight=1)
-        self.more_info_text = tk.Text(
-            more_box,
-            font=DIALOG_FONT,
-            width=74,
-            height=11,
-            wrap=tk.WORD,
-            padx=6,
-            pady=4,
-            relief=tk.SOLID,
-            borderwidth=1,
-        )
+        self.more_info_text = tk.Text(more_box, font=DIALOG_FONT, width=74, height=11, wrap=tk.WORD, padx=6, pady=4, relief=tk.SOLID, borderwidth=1, state=tk.NORMAL)
         more_scroll = ttk.Scrollbar(more_box, orient=tk.VERTICAL, command=self.more_info_text.yview)
         self.more_info_text.configure(yscrollcommand=more_scroll.set)
         self.more_info_text.grid(row=0, column=0, sticky="ew")
@@ -1060,17 +603,16 @@ class TaskDialog(tk.Toplevel):
         if more_info_val:
             self.more_info_text.insert("1.0", more_info_val[:MAX_MORE_INFO_LEN])
         self.more_info_text.edit_modified(False)
+
+        more_footer = ttk.Frame(more_box)
+        more_footer.grid(row=1, column=0, columnspan=2, sticky="ew")
+        more_footer.columnconfigure(0, weight=1)
+        ttk.Label(more_footer, text="Supports Markdown formatting.", font=SMALL_FONT, anchor=tk.W).grid(row=0, column=0, sticky=tk.W)
         self.more_count_var = tk.StringVar(value=f"{len(self._get_more_info())}/{MAX_MORE_INFO_LEN}")
-        ttk.Label(more_box, textvariable=self.more_count_var, font=SMALL_FONT).grid(row=1, column=0, sticky=tk.E)
+        ttk.Label(more_footer, textvariable=self.more_count_var, font=SMALL_FONT).grid(row=0, column=1, sticky=tk.E)
         self.more_info_text.bind("<<Modified>>", self._on_more_info_modified)
 
-        ttk.Label(
-            frame,
-            text=f"Files (max {MAX_ATTACHMENTS_PER_TASK},\n2 MB each):",
-            font=DIALOG_BOLD_FONT,
-            anchor=tk.W,
-            justify=tk.LEFT,
-        ).grid(row=9, column=0, sticky=tk.NW, pady=4, padx=(0, 10))
+        ttk.Label(frame, text=f"Files (max {MAX_ATTACHMENTS_PER_TASK},\n2 MB each):", font=DIALOG_BOLD_FONT, anchor=tk.W, justify=tk.LEFT).grid(row=9, column=0, sticky=tk.NW, pady=4, padx=(0, 10))
         att_box = ttk.Frame(frame)
         att_box.grid(row=9, column=1, sticky="ew", pady=4)
         att_box.columnconfigure(0, weight=1)
@@ -1092,9 +634,7 @@ class TaskDialog(tk.Toplevel):
             ttk.Button(att_btns, text=label, width=width, command=cmd).pack(side=tk.LEFT, padx=(0, 6))
 
         self.program_status_var = tk.StringVar()
-        ttk.Label(att_box, textvariable=self.program_status_var, font=SMALL_FONT, anchor=tk.W).grid(
-            row=2, column=0, sticky="w", pady=(3, 0)
-        )
+        ttk.Label(att_box, textvariable=self.program_status_var, font=SMALL_FONT, anchor=tk.W).grid(row=2, column=0, sticky="w", pady=(3, 0))
         self._refresh_attachments()
 
         ttk.Separator(frame, orient=tk.HORIZONTAL).grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 8))
@@ -1107,6 +647,9 @@ class TaskDialog(tk.Toplevel):
         self.bind("<Return>", lambda e: self._on_save() if e.widget is not self.more_info_text else None)
         self.bind("<Escape>", lambda _e: self.destroy())
         make_modal(self, parent)
+        theme = LIGHT_THEME if is_linux_mint_cinnamon() else get_theme_palette(self)
+        configure_note_markdown_tags(self.more_info_text, theme)
+        apply_note_markdown_tags(self.more_info_text, self._get_more_info())
         self.wait_window()
 
     def _selected_attachment_index(self):
@@ -1141,57 +684,33 @@ class TaskDialog(tk.Toplevel):
         count = len(self.attachments)
         att = self._selected_attachment()
         if not att:
-            self.program_status_var.set(
-                f"Attachments: {count}/{MAX_ATTACHMENTS_PER_TASK} used | Hover over a file for program details"
-            )
+            self.program_status_var.set(f"Attachments: {count}/{MAX_ATTACHMENTS_PER_TASK} used | Hover over a file for program details")
             return
         info = check_program_for_file(att["filename"])
-        self.program_status_var.set(
-            f"Attachments: {count}/{MAX_ATTACHMENTS_PER_TASK} used | {info['summary']} (hover for details)"
-        )
+        self.program_status_var.set(f"Attachments: {count}/{MAX_ATTACHMENTS_PER_TASK} used | {info['summary']} (hover for details)")
 
     def _on_attach_file(self):
         if len(self.attachments) >= MAX_ATTACHMENTS_PER_TASK:
-            messagebox.showwarning(
-                "Attachment Limit Reached",
-                f"Each task can have at most {MAX_ATTACHMENTS_PER_TASK} attached files.",
-                parent=self,
-            )
+            messagebox.showwarning("Attachment Limit Reached", f"Each task can have at most {MAX_ATTACHMENTS_PER_TASK} attached files.", parent=self)
             return
         path = filedialog.askopenfilename(
-            parent=self,
-            initialdir=get_documents_dir(),
-            title=f"Attach File (Max {format_file_size(MAX_ATTACHMENT_BYTES)})",
-            filetypes=[("All files", "*.*")],
+            parent=self, initialdir=get_documents_dir(),
+            title=f"Attach File (Max {format_file_size(MAX_ATTACHMENT_BYTES)})", filetypes=[("All files", "*.*")],
         )
         if not path:
             return
         abs_path = os.path.abspath(path)
         try:
-            file_size = os.stat(abs_path).st_size
-            if file_size > MAX_ATTACHMENT_BYTES:
-                messagebox.showerror(
-                    "File Too Large",
-                    f"'{os.path.basename(abs_path)}' exceeds {format_file_size(MAX_ATTACHMENT_BYTES)}.",
-                    parent=self,
-                )
-                return
+            # Read one byte past the limit so oversized files are caught without loading unbounded data.
             with open(abs_path, "rb") as f:
                 data = f.read(MAX_ATTACHMENT_BYTES + 1)
             if len(data) > MAX_ATTACHMENT_BYTES:
-                messagebox.showerror(
-                    "File Too Large",
-                    f"'{os.path.basename(abs_path)}' exceeds {format_file_size(MAX_ATTACHMENT_BYTES)}.",
-                    parent=self,
-                )
+                messagebox.showerror("File Too Large", f"'{os.path.basename(abs_path)}' exceeds {format_file_size(MAX_ATTACHMENT_BYTES)}.", parent=self)
                 return
-            self.attachments.append(
-                {"id": None, "filename": os.path.basename(abs_path), "file_size": len(data), "file_data": data}
-            )
+            self.attachments.append({"id": None, "filename": os.path.basename(abs_path), "file_size": len(data), "file_data": data})
             self._refresh_attachments()
             self.att_listbox.selection_clear(0, tk.END)
             self.att_listbox.selection_set(len(self.attachments) - 1)
-            self._refresh_program_status()
         except Exception as e:
             messagebox.showerror("Attach Error", f"Failed to attach file:\n{e}", parent=self)
 
@@ -1200,30 +719,16 @@ class TaskDialog(tk.Toplevel):
         if not att:
             messagebox.showwarning("No File Selected", "Please select an attached file to download.", parent=self)
             return
-        out_path = filedialog.asksaveasfilename(
-            parent=self,
-            initialdir=get_documents_dir(),
-            initialfile=att["filename"],
-            filetypes=[("All files", "*.*")],
-            title="Save Attached File",
-        )
+        out_path = filedialog.asksaveasfilename(parent=self, initialdir=get_documents_dir(), initialfile=att["filename"], filetypes=[("All files", "*.*")], title="Save Attached File")
         if not out_path:
             return
         abs_out = os.path.abspath(out_path)
         try:
             with open(abs_out, "wb") as f:
                 f.write(att["file_data"])
-            StatusDialog(
-                self,
-                "Download Attachment",
-                "File has been downloaded.",
-                f"Saved '{att['filename']}' ({format_file_size(att['file_size'])}) to:\n{abs_out}",
-                is_error=False,
-            )
+            StatusDialog(self, "Download Attachment", "File has been downloaded.", f"Saved '{att['filename']}' ({format_file_size(att['file_size'])}) to:\n{abs_out}", is_error=False)
         except Exception as e:
-            StatusDialog(
-                self, "Download Attachment", "Could not download file.", f"Target: {abs_out}\nReason: {e}", is_error=True
-            )
+            StatusDialog(self, "Download Attachment", "Could not download file.", f"Target: {abs_out}\nReason: {e}", is_error=True)
 
     def _on_delete_file(self):
         idx = self._selected_attachment_index()
@@ -1242,15 +747,12 @@ class TaskDialog(tk.Toplevel):
             return
         info = check_program_for_file(att["filename"])
         if not info["installed"]:
-            messagebox.showwarning(
-                "Program Not Installed",
-                f"No program found to open '{att['filename']}'.\n{info['detail']}",
-                parent=self,
-            )
+            messagebox.showwarning("Program Not Installed", f"No program found to open '{att['filename']}'.\n{info['detail']}", parent=self)
             return
         try:
             suffix = os.path.splitext(att["filename"])[1]
             temp_dir = None
+            # Keep extracted files inside the app sandbox when running under Flatpak.
             if is_flatpak():
                 temp_dir = os.path.join(get_data_dir(), "tmp_attachments")
                 os.makedirs(temp_dir, exist_ok=True)
@@ -1282,7 +784,7 @@ class TaskDialog(tk.Toplevel):
         if len(val) > MAX_DESCRIPTION_LEN:
             self._updating_desc = True
             try:
-                val = val[: MAX_DESCRIPTION_LEN]
+                val = val[:MAX_DESCRIPTION_LEN]
                 self.desc_var.set(val)
             finally:
                 self._updating_desc = False
@@ -1298,17 +800,13 @@ class TaskDialog(tk.Toplevel):
                 self.more_info_text.delete(f"1.0 + {MAX_MORE_INFO_LEN} chars", tk.END)
                 val = self._get_more_info()
             self.more_count_var.set(f"{len(val)}/{MAX_MORE_INFO_LEN}")
+            apply_note_markdown_tags(self.more_info_text, val)
         finally:
             self.more_info_text.edit_modified(False)
             self._updating_more_info = False
 
     def _add_folder_inline(self):
-        dlg = FolderEditorDialog(
-            self,
-            self.folder_combo["values"],
-            lambda _f: get_default_icon_for_folder(None),
-            mode="create",
-        )
+        dlg = FolderEditorDialog(self, self.folder_combo["values"], lambda _f: get_default_icon_for_folder(None), mode="create")
         if not dlg.result:
             return
         name, icon = dlg.result
@@ -1329,9 +827,7 @@ class TaskDialog(tk.Toplevel):
             return
         more_info = self._get_more_info()
         if len(more_info) > MAX_MORE_INFO_LEN:
-            messagebox.showerror(
-                "Invalid Input", f"More Information must be {MAX_MORE_INFO_LEN} chars or fewer.", parent=self
-            )
+            messagebox.showerror("Invalid Input", f"More Information must be {MAX_MORE_INFO_LEN} chars or fewer.", parent=self)
             return
         try:
             due = datetime.strptime(self.due_var.get().strip(), DATE_FORMAT).strftime(DATE_FORMAT)
