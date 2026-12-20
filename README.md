@@ -6,7 +6,7 @@ to work on Linux Mint Cinnamon Edition but should work on any Debian based Linux
 - Create tasks with notes and 3 files attached to task.
 - Custom folders with icons.
 - Print Preview with the option to either print to a printer or save to PDF.
-- Import and Export to CVS.
+- Import and Export to CSV.
 - Backup and Restore the database.
 - Sort by Due Date or Progress.
 - View only one folder or all folders.
