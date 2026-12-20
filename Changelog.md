@@ -2,12 +2,12 @@
 
 V2.0.0
 
- • Added markdown formatting in the notes section of the tasks.
- • Added an option to sort manually, so you can drag and drop your tasks how you like.
- • Fixed formatting problems in the print preview.
- • Fixed when immporting a CSV it doesn't delete all the tasks in the currnet database.
- • Changed the way the app is themed so it looks more consistent over the most popular Debian based Linux distributions.
- • Code optimisations.
+- Added markdown formatting in the notes section of the tasks.
+- Added an option to sort manually, so you can drag and drop your tasks how you like.
+- Fixed formatting problems in the print preview.
+- Fixed when importing a CSV it doesn't delete all the tasks in the currnet database.
+- Changed the way the app is themed so it looks more consistent over the most popular Debian based Linux distributions.
+- Code optimisations.
  
 V1.2.2
 
