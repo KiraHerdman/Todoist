@@ -1,5 +1,10 @@
 # The Todoist - Changelog.
 
+V2.5.0
+
+- Added Agenda, Kaban and Tree views.
+- Updated the help section with the new featurs and fix some errors in the text. 
+ 
 V2.0.0
 
 - Added markdown formatting in the notes section of the tasks.
