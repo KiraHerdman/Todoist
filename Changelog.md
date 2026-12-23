@@ -1,5 +1,9 @@
 # The Todoist - Changelog.
 
+V2.5.1
+
+- Performance Tweeks.
+
 V2.5.0
 
 - Added Agenda, Kaban and Tree views.
