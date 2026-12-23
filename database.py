@@ -19,6 +19,8 @@ import sqlite3
 from config_utils import (
     MAX_ATTACHMENTS_PER_TASK,
     MAX_ATTACHMENT_BYTES,
+    VALID_VIEW_MODES,
+    VIEW_TREE,
     get_default_icon_for_folder,
     is_flatpak,
     normalize_date_str,
@@ -31,6 +33,7 @@ VALID_SORT_MODES = ("date", "progress", "priority", "none")
 DEFAULT_PREFERENCES = {
     "startup_folder_state": "open",
     "default_folder_view": "All",
+    "default_view_mode": VIEW_TREE,
     "default_sort_by": "date",
     "show_startup_alert": True,
 }
@@ -165,6 +168,8 @@ class TodoDatabase:
                 prefs[key] = str(val).strip().lower() in ("1", "true", "yes", "on")
             elif key == "startup_folder_state":
                 prefs[key] = val if val in ("open", "closed", "remember") else "open"
+            elif key == "default_view_mode":
+                prefs[key] = val if val in VALID_VIEW_MODES else VIEW_TREE
             elif key == "default_sort_by":
                 prefs[key] = val if val in VALID_SORT_MODES else "date"
             elif key == "default_folder_view":
@@ -175,9 +180,11 @@ class TodoDatabase:
         # Persist preference values to SQLite.
         merged = dict(DEFAULT_PREFERENCES)
         merged.update(prefs or {})
+        view_mode = merged.get("default_view_mode")
         rows = [
             ("startup_folder_state", merged["startup_folder_state"] if merged["startup_folder_state"] in ("open", "closed", "remember") else "open"),
             ("default_folder_view", merged.get("default_folder_view") or "All"),
+            ("default_view_mode", view_mode if view_mode in VALID_VIEW_MODES else VIEW_TREE),
             ("default_sort_by", merged["default_sort_by"] if merged["default_sort_by"] in VALID_SORT_MODES else "date"),
             ("show_startup_alert", "1" if merged.get("show_startup_alert", True) else "0"),
         ]

@@ -33,6 +33,8 @@ from config_utils import (
     MAX_DESCRIPTION_LEN,
     MAX_MORE_INFO_LEN,
     SMALL_FONT,
+    VALID_VIEW_MODES,
+    VIEW_TREE,
     apply_note_markdown_tags,
     check_program_for_file,
     configure_note_markdown_tags,
@@ -51,6 +53,369 @@ from config_utils import (
 from theme import LIGHT_THEME, get_theme_palette
 
 
+class KanbanBoardView(ttk.Frame):
+    # Folder-grouped Kanban board with card selection, drag/drop, and context menus.
+    def __init__(self, parent, theme, callbacks):
+        super().__init__(parent)
+        self.theme = theme
+        self.callbacks = callbacks
+        self.selected_task_id = None
+        self.selected_folder = None
+        self._drag_task_id = None
+        self._drag_source_folder = None
+        self._column_frames = {}
+
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(
+            self,
+            background=theme["board_bg"],
+            highlightthickness=0,
+        )
+        h_scroll = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=h_scroll.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        h_scroll.grid(row=1, column=0, sticky="ew")
+
+        self.board_inner = tk.Frame(self.canvas, background=theme["board_bg"])
+        self._canvas_win = self.canvas.create_window((0, 0), window=self.board_inner, anchor="nw")
+        self.board_inner.bind("<Configure>", self._on_inner_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+
+    def _on_inner_configure(self, _event=None):
+        bbox = self.canvas.bbox("all")
+        if bbox:
+            self.canvas.configure(scrollregion=bbox)
+
+    def _on_canvas_configure(self, event):
+        target_h = max(200, event.height)
+        self.canvas.itemconfigure(self._canvas_win, height=target_h)
+        col_h = max(200, target_h - 16)
+        for col in self._column_frames.values():
+            try:
+                col.configure(height=col_h)
+            except tk.TclError:
+                pass
+
+    def render(self, folders, folder_icons, tasks, attachment_counts, classify_due_fn, selected_task_id=None, selected_folder=None):
+        self.selected_task_id = selected_task_id
+        self.selected_folder = selected_folder
+        self._column_frames.clear()
+
+        for child in self.board_inner.winfo_children():
+            child.destroy()
+
+        grouped = {f: [] for f in folders}
+        ordered_folders = list(folders)
+        for task in tasks:
+            fname = task[6] or "General"
+            if fname not in grouped:
+                grouped[fname] = []
+                ordered_folders.append(fname)
+            grouped[fname].append(task)
+
+        self.canvas.update_idletasks()
+        canvas_h = self.canvas.winfo_height()
+        col_h = max(360, canvas_h - 16) if canvas_h > 1 else 480
+
+        for col_idx, fname in enumerate(ordered_folders):
+            ftasks = grouped.get(fname, [])
+            icon = folder_icons.get(fname) or get_default_icon_for_folder(fname)
+            is_selected_col = (fname == self.selected_folder and self.selected_task_id is None)
+
+            col = tk.Frame(
+                self.board_inner,
+                background=self.theme["column_bg"],
+                highlightthickness=2 if is_selected_col else 1,
+                highlightbackground=self.theme["select_bg"] if is_selected_col else self.theme["border"],
+                width=310,
+                height=col_h,
+            )
+            col.grid(row=0, column=col_idx, sticky="ns", padx=(0 if col_idx == 0 else 8, 0), pady=8)
+            col.grid_propagate(False)
+            col.columnconfigure(0, weight=1)
+            col.rowconfigure(1, weight=1)
+            self._column_frames[fname] = col
+
+            header = tk.Frame(col, background=self.theme["column_bg"], padx=10, pady=8)
+            header.grid(row=0, column=0, sticky="ew")
+            header.columnconfigure(0, weight=1)
+
+            lbl = tk.Label(
+                header,
+                text=f"{icon} {fname} ({len(ftasks)})",
+                font=DIALOG_BOLD_FONT,
+                background=self.theme["column_bg"],
+                foreground=self.theme["tree_fg"],
+                anchor="w",
+            )
+            lbl.grid(row=0, column=0, sticky="ew")
+
+            add_btn = ttk.Button(header, text="+", width=3, command=lambda fn=fname: self.callbacks["new_task"](fn))
+            add_btn.grid(row=0, column=1, padx=(6, 0))
+
+            for w in (header, lbl):
+                w.bind("<Button-1>", lambda _e, fn=fname: self._select_folder(fn))
+                w.bind("<Double-1>", lambda _e, fn=fname: self.callbacks["new_task"](fn))
+                w.bind("<Button-3>", lambda e, fn=fname: self.callbacks["folder_context"](e, fn))
+
+            col_canvas = tk.Canvas(col, background=self.theme["column_bg"], highlightthickness=0)
+            col_scroll = ttk.Scrollbar(col, orient=tk.VERTICAL, command=col_canvas.yview)
+            col_canvas.configure(yscrollcommand=col_scroll.set)
+            col_canvas.grid(row=1, column=0, sticky="nsew", padx=(6, 0), pady=(0, 6))
+            col_scroll.grid(row=1, column=1, sticky="ns", pady=(0, 6))
+
+            cards_frame = tk.Frame(col_canvas, background=self.theme["column_bg"])
+            col_win = col_canvas.create_window((0, 0), window=cards_frame, anchor="nw")
+            cards_frame.bind("<Configure>", lambda _e, c=col_canvas: c.configure(scrollregion=c.bbox("all")))
+            col_canvas.bind("<Configure>", lambda e, c=col_canvas, cw=col_win, cf=cards_frame: (
+                c.itemconfigure(cw, width=max(1, e.width)),
+                cf.configure(width=max(1, e.width)),
+            ))
+
+            if not ftasks:
+                empty_lbl = tk.Label(
+                    cards_frame,
+                    text="Drop tasks here or click +",
+                    font=SMALL_FONT,
+                    background=self.theme["column_bg"],
+                    foreground=self.theme["disabled_fg"],
+                    pady=16,
+                )
+                empty_lbl.pack(fill=tk.X, padx=4)
+                empty_lbl.bind("<Button-1>", lambda _e, fn=fname: self._select_folder(fn))
+                empty_lbl.bind("<Button-3>", lambda e, fn=fname: self.callbacks["folder_context"](e, fn))
+                continue
+
+            for task in ftasks:
+                task_id = task[0]
+                desc = task[1]
+                progress = task[2]
+                priority = str(task[3]).capitalize()
+                try:
+                    due_str = normalize_date_str(task[4])
+                except ValueError:
+                    due_str = task[4]
+                completed_flag = task[5]
+                notes_flag = "Notes" if (task[8] or "").strip() else ""
+                att_count = int(attachment_counts.get(task_id, 0))
+                due_tag = classify_due_fn(due_str, completed_flag)
+                is_selected = (task_id == self.selected_task_id)
+
+                fg_color = (
+                    self.theme["tree_overdue_fg"]
+                    if due_tag == "overdue"
+                    else (self.theme["tree_due_soon_fg"] if due_tag == "due_soon" else self.theme["tree_fg"])
+                )
+                card = tk.Frame(
+                    cards_frame,
+                    background=self.theme["card_selected_bg"] if is_selected else self.theme["card_bg"],
+                    highlightthickness=2 if is_selected else 1,
+                    highlightbackground=self.theme["select_bg"] if is_selected else self.theme["border"],
+                    padx=8,
+                    pady=6,
+                )
+                card.pack(fill=tk.X, padx=4, pady=(0, 6))
+
+                top_row = tk.Frame(card, background=card["background"])
+                top_row.pack(fill=tk.X)
+
+                status_text = "✓" if completed_flag == 1 else "✗"
+                status_btn = tk.Label(
+                    top_row,
+                    text=status_text,
+                    font=DIALOG_BOLD_FONT,
+                    background=card["background"],
+                    foreground=self.theme["success_fg"] if completed_flag == 1 else self.theme["disabled_fg"],
+                    padx=2,
+                )
+                status_btn.pack(side=tk.LEFT, padx=(0, 4))
+                status_btn.bind("<Button-1>", lambda _e, tid=task_id: self.callbacks["toggle_complete"](tid))
+
+                desc_lbl = tk.Label(
+                    top_row,
+                    text=desc,
+                    font=DIALOG_BOLD_FONT,
+                    background=card["background"],
+                    foreground=fg_color,
+                    wraplength=255,
+                    justify=tk.LEFT,
+                    anchor="w",
+                )
+                desc_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+                meta_parts = [f"{priority}", f"Due: {due_str}", f"{progress}%"]
+                if notes_flag:
+                    meta_parts.append(notes_flag)
+                if att_count:
+                    meta_parts.append(f"Files: {att_count}")
+
+                meta_lbl = tk.Label(
+                    card,
+                    text="  •  ".join(meta_parts),
+                    font=SMALL_FONT,
+                    background=card["background"],
+                    foreground=self.theme["disabled_fg"],
+                    anchor="w",
+                    justify=tk.LEFT,
+                )
+                meta_lbl.pack(fill=tk.X, pady=(4, 0))
+
+                for w in (card, top_row, desc_lbl, meta_lbl):
+                    w.bind("<ButtonPress-1>", lambda e, tid=task_id, fn=fname: self._on_card_press(e, tid, fn))
+                    w.bind("<ButtonRelease-1>", lambda e, tid=task_id, fn=fname: self._on_card_release(e, tid, fn))
+                    w.bind("<Double-1>", lambda _e, tid=task_id: self.callbacks["edit_task"](tid))
+                    w.bind("<Button-3>", lambda e, tid=task_id: self.callbacks["task_context"](e, tid))
+
+        self.board_inner.update_idletasks()
+        bbox = self.canvas.bbox("all")
+        if bbox:
+            self.canvas.configure(scrollregion=bbox)
+        self.canvas.xview_moveto(0)
+
+    def _select_folder(self, fname):
+        self.callbacks["select_folder"](fname)
+
+    def _on_card_press(self, _event, task_id, folder_name):
+        self._drag_task_id = task_id
+        self._drag_source_folder = folder_name
+        self.callbacks["select_task"](task_id, folder_name)
+
+    def _on_card_release(self, event, task_id, folder_name):
+        dragged = self._drag_task_id
+        source_folder = self._drag_source_folder
+        self._drag_task_id = None
+        self._drag_source_folder = None
+        if dragged is None or dragged != task_id:
+            return
+        target_folder = self._folder_at_root_x(event.x_root)
+        if target_folder and target_folder != source_folder:
+            self.callbacks["move_task"](task_id, target_folder)
+
+    def _folder_at_root_x(self, x_root):
+        for fname, col in self._column_frames.items():
+            try:
+                x0 = col.winfo_rootx()
+                x1 = x0 + col.winfo_width()
+                if x0 <= x_root <= x1:
+                    return fname
+            except tk.TclError:
+                continue
+        return None
+
+
+class AgendaListView(ttk.Frame):
+    # Due-date grouped agenda view with inline status toggle and context menus.
+    def __init__(self, parent, theme, callbacks):
+        super().__init__(parent)
+        self.theme = theme
+        self.callbacks = callbacks
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        columns = ("group", "folder", "notes", "attached_files", "progress", "priority", "due_date", "completed")
+        self.tree = ttk.Treeview(self, columns=columns, show="tree headings", selectmode="browse")
+        v_scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.tree.yview)
+        h_scroll = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        v_scroll.grid(row=0, column=1, sticky="ns")
+        h_scroll.grid(row=1, column=0, sticky="ew")
+
+        for col_id, heading, width, minwidth, anchor in (
+            ("#0", "Task", 560, 360, tk.W),
+            ("group", "Agenda", 130, 110, tk.CENTER),
+            ("folder", "Folder", 140, 110, tk.CENTER),
+            ("notes", "Notes", 70, 65, tk.CENTER),
+            ("attached_files", "Files", 75, 65, tk.CENTER),
+            ("progress", "Progress", 85, 75, tk.CENTER),
+            ("priority", "Priority", 90, 80, tk.CENTER),
+            ("due_date", "Due Date", 110, 100, tk.CENTER),
+            ("completed", "Status", 70, 65, tk.CENTER),
+        ):
+            self.tree.column(col_id, width=width, minwidth=minwidth, anchor=anchor)
+            self.tree.heading(col_id, text=heading, anchor=anchor)
+
+        from theme import configure_treeview_tags
+        configure_treeview_tags(self.tree, theme)
+
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<ButtonPress-1>", self._on_press)
+        self.tree.bind("<Button-3>", self._on_right_click)
+
+    def render(self, tasks, attachment_counts, classify_due_fn, parse_date_fn, today_date, selected_task_id=None):
+        self.tree.delete(*self.tree.get_children())
+        groups = {
+            "overdue": ("Overdue", []),
+            "due_soon": ("Due Within 7 Days", []),
+            "normal": ("Upcoming / Later", []),
+            "completed": ("Completed", []),
+        }
+        for task in tasks:
+            completed_flag = task[5]
+            try:
+                due_str = normalize_date_str(task[4])
+            except ValueError:
+                due_str = task[4]
+            if completed_flag == 1:
+                groups["completed"][1].append((task, due_str, "normal"))
+            else:
+                tag = classify_due_fn(due_str, completed_flag)
+                groups[tag][1].append((task, due_str, tag))
+
+        for key in ("overdue", "due_soon", "normal", "completed"):
+            title, items = groups[key]
+            g_iid = f"group::{key}"
+            self.tree.insert("", tk.END, iid=g_iid, text=f"{title} ({len(items)})", open=True, tags=("folder_node",))
+            for task, due_str, tag in items:
+                tid = task[0]
+                values = (
+                    title,
+                    task[6] or "General",
+                    "✓" if (task[8] or "").strip() else "✗",
+                    str(int(attachment_counts.get(tid, 0))),
+                    f"{task[2]}%",
+                    str(task[3]).capitalize(),
+                    due_str,
+                    "✓" if task[5] == 1 else "✗",
+                )
+                self.tree.insert(g_iid, tk.END, iid=f"task::{tid}", text=task[1], values=values, tags=(tag,))
+
+        if selected_task_id is not None:
+            target = f"task::{selected_task_id}"
+            if self.tree.exists(target):
+                self.tree.selection_set(target)
+
+    def _on_select(self, _event=None):
+        sel = self.tree.selection()
+        if sel and sel[0].startswith("task::"):
+            self.callbacks["select_task"](int(sel[0].split("task::", 1)[1]), None)
+
+    def _on_press(self, event):
+        row_id = self.tree.identify_row(event.y)
+        if row_id and row_id.startswith("task::"):
+            self.tree.selection_set(row_id)
+            if self.tree.identify_region(event.x, event.y) == "cell" and self.tree.identify_column(event.x) == "#9":
+                self.callbacks["toggle_complete"](int(row_id.split("task::", 1)[1]))
+                return "break"
+
+    def _on_double_click(self, event):
+        row_id = self.tree.identify_row(event.y)
+        if row_id and row_id.startswith("task::"):
+            self.tree.selection_set(row_id)
+            self.callbacks["edit_task"](int(row_id.split("task::", 1)[1]))
+            return "break"
+
+    def _on_right_click(self, event):
+        row_id = self.tree.identify_row(event.y)
+        if row_id and row_id.startswith("task::"):
+            self.tree.selection_set(row_id)
+            self.callbacks["task_context"](event, int(row_id.split("task::", 1)[1]))
+            return "break"
+
+
 class AttachmentTooltip:
     # Hover tooltip controller for attachment listboxes.
     def __init__(self, widget):
@@ -58,7 +423,6 @@ class AttachmentTooltip:
         self.tip_win = None
         self._after_id = None
         self._last_index = None
-        # Track pointer motion and teardown events to show or dismiss tooltips.
         self.widget.bind("<Motion>", self._on_motion, add="+")
         for seq in ("<Leave>", "<ButtonPress>", "<Destroy>"):
             self.widget.bind(seq, self._on_leave, add="+")
@@ -68,7 +432,6 @@ class AttachmentTooltip:
             return
         idx = self.widget.nearest(event.y)
         bbox = self.widget.bbox(idx) if idx >= 0 else None
-        # Schedule dismissal when the cursor leaves the vertical bounds of a row.
         if bbox is None or not (bbox[1] <= event.y <= bbox[1] + bbox[3]):
             if self._after_id is None:
                 self._after_id = self.widget.after(50, self.hide)
@@ -95,7 +458,6 @@ class AttachmentTooltip:
         self.hide()
 
     def hide(self):
-        # Cancel any pending hide callback before destroying the tooltip window.
         if self._after_id is not None:
             try:
                 self.widget.after_cancel(self._after_id)
@@ -146,7 +508,6 @@ class StatusDialog(tk.Toplevel):
         super().__init__(parent)
         self.title(title)
         self.resizable(False, False)
-        # Linux Mint Cinnamon renders native Tk label backgrounds more reliably without overrides.
         cinnamon = is_linux_mint_cinnamon()
         theme = LIGHT_THEME if cinnamon else get_theme_palette(parent)
 
@@ -229,7 +590,6 @@ class ScopeSelectionDialog(tk.Toplevel):
         self.wait_window()
 
     def _sync_combo(self):
-        # Enable the folder selector only when folder scope is chosen.
         self.folder_combo.configure(state="readonly" if self.mode_var.get() == "folder" else "disabled")
 
     def get_scope(self):
@@ -243,7 +603,7 @@ class ScopeSelectionDialog(tk.Toplevel):
 
 
 class PreferencesDialog(tk.Toplevel):
-    # Configures startup behavior, sorting, backup/import, and database path.
+    # Configures startup behavior, view mode, sorting, backup/import, and database path.
     def __init__(self, parent, folders, current_prefs, current_db_path, on_backup_db, on_import_db, on_change_db_path, on_change_prefs):
         super().__init__(parent)
         self.title("Preferences")
@@ -277,6 +637,14 @@ class PreferencesDialog(tk.Toplevel):
         view_combo = ttk.Combobox(view_row, textvariable=self.default_view_var, values=folder_options, state="readonly", font=DIALOG_FONT, width=26)
         view_combo.pack(side=tk.LEFT)
         view_combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_live())
+
+        ttk.Label(frame, text="Default layout view on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
+        cur_mode = current_prefs.get("default_view_mode", VIEW_TREE)
+        self.default_view_mode_var = tk.StringVar(value=cur_mode if cur_mode in VALID_VIEW_MODES else VIEW_TREE)
+        mode_row = ttk.Frame(frame)
+        mode_row.pack(anchor=tk.W, padx=(10, 0), pady=(0, 10))
+        for label, val in (("Tree View", "tree"), ("Kanban Board", "kanban"), ("Agenda View", "agenda")):
+            ttk.Radiobutton(mode_row, text=label, variable=self.default_view_mode_var, value=val, command=self._apply_live).pack(side=tk.LEFT, padx=(0, 16))
 
         ttk.Label(frame, text="Default sort order on startup:", font=DIALOG_BOLD_FONT, anchor=tk.W).pack(anchor=tk.W, pady=(0, 4))
         self.default_sort_var = tk.StringVar(value=current_prefs.get("default_sort_by", "date"))
@@ -337,15 +705,16 @@ class PreferencesDialog(tk.Toplevel):
 
     def _collect_prefs(self):
         sort_val = self.default_sort_var.get()
+        mode_val = self.default_view_mode_var.get()
         return {
             "startup_folder_state": self.startup_folders_var.get(),
             "default_folder_view": self.default_view_var.get() or "All",
+            "default_view_mode": mode_val if mode_val in VALID_VIEW_MODES else VIEW_TREE,
             "default_sort_by": sort_val if sort_val in ("date", "progress", "none") else "date",
             "show_startup_alert": self.show_alert_var.get(),
         }
 
     def _apply_live(self):
-        # Persist preference edits immediately so the main window reflects them.
         if self.on_change_prefs:
             self.on_change_prefs(self._collect_prefs())
 
@@ -701,7 +1070,6 @@ class TaskDialog(tk.Toplevel):
             return
         abs_path = os.path.abspath(path)
         try:
-            # Read one byte past the limit so oversized files are caught without loading unbounded data.
             with open(abs_path, "rb") as f:
                 data = f.read(MAX_ATTACHMENT_BYTES + 1)
             if len(data) > MAX_ATTACHMENT_BYTES:
@@ -752,7 +1120,6 @@ class TaskDialog(tk.Toplevel):
         try:
             suffix = os.path.splitext(att["filename"])[1]
             temp_dir = None
-            # Keep extracted files inside the app sandbox when running under Flatpak.
             if is_flatpak():
                 temp_dir = os.path.join(get_data_dir(), "tmp_attachments")
                 os.makedirs(temp_dir, exist_ok=True)

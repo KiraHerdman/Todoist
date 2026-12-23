@@ -24,7 +24,7 @@ from config_utils import (
     is_linux_mint_cinnamon,
 )
 
-# Color palette used across dialogs, menus, trees, and editors.
+# Color palette used across dialogs, menus, trees, boards, and editors.
 LIGHT_THEME = {
     "is_dark": False,
     "tree_fg": "#1f2937",
@@ -36,6 +36,10 @@ LIGHT_THEME = {
     "dialog_bg": "#d9d9d9",
     "dialog_fg": "#1f2937",
     "surface_bg": "#ffffff",
+    "board_bg": "#f1f5f9",
+    "column_bg": "#e2e8f0",
+    "card_bg": "#ffffff",
+    "card_selected_bg": "#eff6ff",
     "border": "#cbd5e1",
     "input_bg": "#ffffff",
     "input_fg": "#1f2937",

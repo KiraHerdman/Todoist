@@ -27,9 +27,15 @@ from tkinter import messagebox, ttk
 
 # Application identity and default window layout constants.
 APP_NAME = "The Todoist"
-APP_VERSION = "v2.0.0"
+APP_VERSION = "v2.5.0"
 APP_TITLE_FULL = f"{APP_NAME} {APP_VERSION}"
 DEFAULT_GEOMETRY = "1420x660+100+50"
+
+# Supported view modes.
+VIEW_TREE = "tree"
+VIEW_KANBAN = "kanban"
+VIEW_AGENDA = "agenda"
+VALID_VIEW_MODES = (VIEW_TREE, VIEW_KANBAN, VIEW_AGENDA)
 
 # Shared typography definitions for dialogs and editors.
 DIALOG_FONT = ("Arial", 9)

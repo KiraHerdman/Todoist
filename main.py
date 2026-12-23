@@ -34,6 +34,10 @@ from config_utils import (
     MAX_FOLDER_NAME_LEN,
     MAX_MORE_INFO_LEN,
     SMALL_FONT,
+    VALID_VIEW_MODES,
+    VIEW_AGENDA,
+    VIEW_KANBAN,
+    VIEW_TREE,
     find_app_icon,
     get_data_dir,
     get_default_db_path,
@@ -52,8 +56,10 @@ from config_utils import (
 from database import TodoDatabase
 from dialogs import (
     AboutDialog,
+    AgendaListView,
     FirstBootSetupDialog,
     FolderEditorDialog,
+    KanbanBoardView,
     PreferencesDialog,
     ScopeSelectionDialog,
     StartupAttentionDialog,
@@ -91,6 +97,9 @@ class TodoManagerApp:
                 self._app_icon_img = None
 
         self.active_folder = "All"
+        self.active_view_mode = VIEW_TREE
+        self.selected_task_id = None
+        self.selected_folder = None
         self.active_search = None
         self.session_sort_by = None
         self.dragged_iid = None
@@ -102,6 +111,7 @@ class TodoManagerApp:
         self.preferences = {
             "startup_folder_state": "open",
             "default_folder_view": "All",
+            "default_view_mode": VIEW_TREE,
             "default_sort_by": "date",
             "show_startup_alert": True,
         }
@@ -123,7 +133,6 @@ class TodoManagerApp:
         return self.db.cursor if hasattr(self, "db") else None
 
     def _safe_rollback(self):
-        # Roll back uncommitted SQLite changes without masking secondary errors.
         if self.conn:
             try:
                 self.conn.rollback()
@@ -135,7 +144,6 @@ class TodoManagerApp:
             self.temp_files.append(path)
 
     def _prune_stale_flatpak_temps(self):
-        # Remove temporary attachment/print files older than 24 hours.
         if not is_flatpak():
             return
         cutoff = time.time() - (24 * 3600)
@@ -247,6 +255,10 @@ class TodoManagerApp:
         populate_menu(
             view_menu,
             (
+                ("Tree View", lambda: self.set_view_mode(VIEW_TREE), None),
+                ("Kanban Board", lambda: self.set_view_mode(VIEW_KANBAN), None),
+                ("Agenda View", lambda: self.set_view_mode(VIEW_AGENDA), None),
+                None,
                 ("Change Folder...", self.change_folder_view, "Ctrl+G"),
                 None,
                 ("Search Tasks", self.search_tasks, "Ctrl+F"),
@@ -301,15 +313,20 @@ class TodoManagerApp:
     def _build_ui(self):
         make_menu = self._build_menu_bar()
 
-        tree_frame = ttk.Frame(self.root, padding=(10, 8))
-        tree_frame.pack(fill=tk.BOTH, expand=True)
-        tree_frame.rowconfigure(0, weight=1)
-        tree_frame.columnconfigure(0, weight=1)
+        content_frame = ttk.Frame(self.root, padding=(10, 8))
+        content_frame.pack(fill=tk.BOTH, expand=True)
+        content_frame.rowconfigure(0, weight=1)
+        content_frame.columnconfigure(0, weight=1)
+
+        self.tree_frame = ttk.Frame(content_frame)
+        self.tree_frame.grid(row=0, column=0, sticky="nsew")
+        self.tree_frame.rowconfigure(0, weight=1)
+        self.tree_frame.columnconfigure(0, weight=1)
 
         columns = ("notes", "attached_files", "progress", "priority", "due_date", "completed")
-        self.tree = ttk.Treeview(tree_frame, columns=columns, show="tree headings", selectmode="browse")
-        v_scroll = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.tree.yview)
-        h_scroll = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree = ttk.Treeview(self.tree_frame, columns=columns, show="tree headings", selectmode="browse")
+        v_scroll = ttk.Scrollbar(self.tree_frame, orient=tk.VERTICAL, command=self.tree.yview)
+        h_scroll = ttk.Scrollbar(self.tree_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
         self.tree.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         v_scroll.grid(row=0, column=1, sticky="ns")
@@ -329,6 +346,25 @@ class TodoManagerApp:
 
         configure_treeview_tags(self.tree, self.theme)
 
+        view_callbacks = {
+            "select_task": self._select_task,
+            "select_folder": self._select_folder,
+            "new_task": lambda fn: self.new_task(preselected_folder=fn),
+            "edit_task": lambda tid: self.edit_task(task_id=tid),
+            "toggle_complete": self.toggle_task_completed,
+            "move_task": self._move_task_to_folder_direct,
+            "task_context": self._popup_task_context_at_event,
+            "folder_context": self._popup_folder_context_at_event,
+        }
+
+        self.kanban_view = KanbanBoardView(content_frame, self.theme, view_callbacks)
+        self.kanban_view.grid(row=0, column=0, sticky="nsew")
+        self.kanban_view.grid_remove()
+
+        self.agenda_view = AgendaListView(content_frame, self.theme, view_callbacks)
+        self.agenda_view.grid(row=0, column=0, sticky="nsew")
+        self.agenda_view.grid_remove()
+
         status_frame = ttk.Frame(self.root, padding=(10, 4))
         status_frame.pack(fill=tk.X, side=tk.BOTTOM)
         ttk.Separator(self.root, orient=tk.HORIZONTAL).pack(fill=tk.X, side=tk.BOTTOM)
@@ -344,6 +380,54 @@ class TodoManagerApp:
         self.folder_context_menu.add_command(label="Edit Folder", command=self._context_rename_folder)
         self.folder_context_menu.add_command(label="Delete Folder", command=self._context_delete_folder)
 
+    def set_view_mode(self, mode):
+        if mode not in VALID_VIEW_MODES:
+            mode = VIEW_TREE
+        self.active_view_mode = mode
+        self.tree_frame.grid_remove()
+        self.kanban_view.grid_remove()
+        self.agenda_view.grid_remove()
+
+        if mode == VIEW_KANBAN:
+            self.kanban_view.grid()
+        elif mode == VIEW_AGENDA:
+            self.agenda_view.grid()
+        else:
+            self.tree_frame.grid()
+        self.refresh_active_view()
+
+    def _select_task(self, task_id, folder_name=None):
+        self.selected_task_id = task_id
+        if folder_name:
+            self.selected_folder = folder_name
+
+    def _select_folder(self, folder_name):
+        self.selected_task_id = None
+        self.selected_folder = folder_name
+        if self.active_view_mode == VIEW_KANBAN:
+            self.refresh_active_view()
+
+    def _get_selected_task_id(self):
+        if self.active_view_mode == VIEW_KANBAN:
+            return self.selected_task_id
+        if self.active_view_mode == VIEW_AGENDA:
+            sel = self.agenda_view.tree.selection()
+            if sel and sel[0].startswith("task::"):
+                return int(sel[0].split("task::", 1)[1])
+            return self.selected_task_id
+        sel = self.tree.selection()
+        if sel and sel[0].startswith("task::"):
+            return int(sel[0].split("task::", 1)[1])
+        return None
+
+    def _get_selected_folder_name(self):
+        if self.active_view_mode == VIEW_KANBAN:
+            return self.selected_folder
+        sel = self.tree.selection()
+        if sel and sel[0].startswith("folder::"):
+            return sel[0].split("folder::", 1)[1]
+        return None
+
     def _open_database(self, db_path, reset_search=False):
         if reset_search:
             self.active_search = None
@@ -353,6 +437,8 @@ class TodoManagerApp:
         self.db.initialize()
         self.preferences = self.db.load_preferences()
         self.session_sort_by = None
+        self.selected_task_id = None
+        self.selected_folder = None
         self._reload_after_db_change()
 
     def _refresh_folders_and_icons(self):
@@ -375,6 +461,8 @@ class TodoManagerApp:
 
         default_view = self.preferences.get("default_folder_view", "All")
         self.active_folder = default_view if (default_view == "All" or default_view in self.folders) else "All"
+        view_mode = self.preferences.get("default_view_mode", VIEW_TREE)
+        self.set_view_mode(view_mode if view_mode in VALID_VIEW_MODES else VIEW_TREE)
         self._refresh_tasks_and_ui()
 
     def _effective_sort_mode(self):
@@ -385,8 +473,16 @@ class TodoManagerApp:
 
     def _refresh_tasks_and_ui(self):
         self.tasks = self.db.load_tasks(self.active_folder, self.active_search, self._effective_sort_mode())
-        self.refresh_treeview()
+        self.refresh_active_view()
         self.update_status_bar()
+
+    def refresh_active_view(self):
+        if self.active_view_mode == VIEW_KANBAN:
+            self.refresh_kanban()
+        elif self.active_view_mode == VIEW_AGENDA:
+            self.refresh_agenda()
+        else:
+            self.refresh_treeview()
 
     def _classify_due_date(self, due_date_str, completed):
         if completed == 1:
@@ -410,7 +506,8 @@ class TodoManagerApp:
                 rows = self.cursor.fetchall()
             due_soon = sum(1 for d, c in rows if self._classify_due_date(d, c) == "due_soon")
             overdue = sum(1 for d, c in rows if self._classify_due_date(d, c) == "overdue")
-            self.status_var.set(f"Total Number of Tasks: {len(rows)} | Due (<7 days): {due_soon} | Overdue: {overdue}")
+            view_label = self.active_view_mode.capitalize()
+            self.status_var.set(f"View: {view_label} | Total Number of Tasks: {len(rows)} | Due (<7 days): {due_soon} | Overdue: {overdue}")
         except Exception as e:
             self.status_var.set(f"Status unavailable: {e}")
 
@@ -431,7 +528,6 @@ class TodoManagerApp:
         return changed
 
     def _checkpoint_wal_if_possible(self):
-        # Flush WAL frames into the main database file before copying or closing.
         if not self.conn or not self.cursor:
             return
         self.conn.commit()
@@ -445,7 +541,6 @@ class TodoManagerApp:
             self.conn.backup(dest)
 
     def refresh_treeview(self):
-        # Avoid committing folder state writes during passive redraws.
         self._sync_folder_states(commit=False)
         selected = self.tree.selection()
         selected_iid = selected[0] if selected else None
@@ -501,6 +596,30 @@ class TodoManagerApp:
         if selected_iid and self.tree.exists(selected_iid):
             self.tree.selection_set(selected_iid)
 
+    def refresh_kanban(self):
+        folders_to_show = [self.active_folder] if (self.active_folder and self.active_folder != "All") else list(self.folders)
+        att_counts = self.db.get_attachment_counts()
+        self.kanban_view.render(
+            folders=folders_to_show,
+            folder_icons=self.folder_icons,
+            tasks=self.tasks,
+            attachment_counts=att_counts,
+            classify_due_fn=self._classify_due_date,
+            selected_task_id=self.selected_task_id,
+            selected_folder=self.selected_folder,
+        )
+
+    def refresh_agenda(self):
+        att_counts = self.db.get_attachment_counts()
+        self.agenda_view.render(
+            tasks=self.tasks,
+            attachment_counts=att_counts,
+            classify_due_fn=self._classify_due_date,
+            parse_date_fn=parse_display_or_iso_date,
+            today_date=datetime.now().date(),
+            selected_task_id=self.selected_task_id,
+        )
+
     def _bind_events(self):
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<<TreeviewOpen>>", lambda _e: self._sync_folder_states())
@@ -537,6 +656,24 @@ class TodoManagerApp:
     def _is_status_column(self, event):
         return self.tree.identify_region(event.x, event.y) == "cell" and self.tree.identify_column(event.x) == "#6"
 
+    def _popup_task_context_at_event(self, event, task_id):
+        self.selected_task_id = task_id
+        self.cursor.execute("SELECT completed FROM tasks WHERE id = ?", (task_id,))
+        row = self.cursor.fetchone()
+        is_done = bool(row and row[0] == 1)
+        self.task_context_menu.entryconfigure(0, label="Mark Incomplete" if is_done else "Complete Task")
+        apply_menu_theme(self.task_context_menu, self.theme)
+        self.task_context_menu.tk_popup(event.x_root, event.y_root)
+
+    def _popup_folder_context_at_event(self, event, fname):
+        if fname in {"General", "Complete"}:
+            messagebox.showinfo("Protected Folder", "This folder can not be edited.")
+            return
+        self.selected_folder = fname
+        self._context_target_folder = fname
+        apply_menu_theme(self.folder_context_menu, self.theme)
+        self.folder_context_menu.tk_popup(event.x_root, event.y_root)
+
     def _on_right_click(self, event):
         self._sync_folder_states()
         row_id = self.tree.identify_row(event.y)
@@ -546,12 +683,7 @@ class TodoManagerApp:
 
         if row_id.startswith("task::"):
             task_id = int(row_id.split("task::", 1)[1])
-            self.cursor.execute("SELECT completed FROM tasks WHERE id = ?", (task_id,))
-            row = self.cursor.fetchone()
-            is_done = bool(row and row[0] == 1)
-            self.task_context_menu.entryconfigure(0, label="Mark Incomplete" if is_done else "Complete Task")
-            apply_menu_theme(self.task_context_menu, self.theme)
-            self.task_context_menu.tk_popup(event.x_root, event.y_root)
+            self._popup_task_context_at_event(event, task_id)
             return "break"
 
         if row_id.startswith("folder::"):
@@ -559,20 +691,21 @@ class TodoManagerApp:
             if fname in {"General", "Complete"}:
                 messagebox.showinfo("Protected Folder", "This folder can not be edited.")
                 return "break"
-            self._context_target_folder = fname
-            apply_menu_theme(self.folder_context_menu, self.theme)
-            self.folder_context_menu.tk_popup(event.x_root, event.y_root)
+            self._popup_folder_context_at_event(event, fname)
             return "break"
 
     def _context_toggle_complete(self):
-        sel = self.tree.selection()
-        if sel and sel[0].startswith("task::"):
-            self.toggle_task_completed(int(sel[0].split("task::", 1)[1]))
+        tid = self._get_selected_task_id()
+        if tid is not None:
+            self.toggle_task_completed(tid)
 
     def _context_delete_task(self):
-        sel = self.tree.selection()
-        if sel and sel[0].startswith("task::"):
-            self._delete_task_by_id(int(sel[0].split("task::", 1)[1]), self.tree.item(sel[0], "text"))
+        tid = self._get_selected_task_id()
+        if tid is not None:
+            self.cursor.execute("SELECT description FROM tasks WHERE id = ?", (tid,))
+            row = self.cursor.fetchone()
+            desc = row[0] if row else ""
+            self._delete_task_by_id(tid, desc)
 
     def _context_rename_folder(self):
         fname = getattr(self, "_context_target_folder", None)
@@ -583,6 +716,23 @@ class TodoManagerApp:
         fname = getattr(self, "_context_target_folder", None)
         if fname and fname not in {"General", "Complete"}:
             self.delete_folder(preselected_folder=fname)
+
+    def _move_task_to_folder_direct(self, task_id, dest_folder):
+        try:
+            if dest_folder == "Complete":
+                self.cursor.execute("UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?", (dest_folder, task_id))
+            else:
+                self.cursor.execute("SELECT completed FROM tasks WHERE id = ?", (task_id,))
+                cur = self.cursor.fetchone()
+                if cur and cur[0] == 1:
+                    self.cursor.execute("UPDATE tasks SET folder = ?, completed = 0 WHERE id = ?", (dest_folder, task_id))
+                else:
+                    self.cursor.execute("UPDATE tasks SET folder = ? WHERE id = ?", (dest_folder, task_id))
+            self.conn.commit()
+            self._refresh_tasks_and_ui()
+        except Exception as e:
+            self._safe_rollback()
+            messagebox.showerror("Database Error", f"Failed to move task:\n{e}")
 
     def toggle_task_completed(self, task_id):
         try:
@@ -615,9 +765,10 @@ class TodoManagerApp:
             self.root.after_idle(lambda fn=fname: self.new_task(preselected_folder=fn))
             return "break"
         if row_id.startswith("task::"):
+            tid = int(row_id.split("task::", 1)[1])
             self.tree.selection_set(row_id)
             if not self._is_status_column(event):
-                self.root.after_idle(self.edit_task)
+                self.root.after_idle(lambda t=tid: self.edit_task(task_id=t))
             return "break"
 
     def _on_drag_start(self, event):
@@ -628,8 +779,10 @@ class TodoManagerApp:
             return
         self.tree.selection_set(row_id)
         if row_id.startswith("task::"):
+            tid = int(row_id.split("task::", 1)[1])
+            self.selected_task_id = tid
             if self._is_status_column(event):
-                self.toggle_task_completed(int(row_id.split("task::", 1)[1]))
+                self.toggle_task_completed(tid)
                 self.dragged_iid = None
                 return "break"
             self.dragged_iid = row_id
@@ -674,7 +827,6 @@ class TodoManagerApp:
                 else:
                     self.cursor.execute("UPDATE tasks SET folder = ? WHERE id = ?", (new_folder, task_id))
 
-            # Persist manual task ordering across all folders after a drop.
             order_updates = [
                 (order_num, int(t_iid.split("task::", 1)[1]))
                 for order_num, (f_iid, t_iid) in enumerate(
@@ -792,7 +944,8 @@ class TodoManagerApp:
             messagebox.showerror("Database Error", f"Failed to create folder:\n{e}")
 
     def rename_folder(self, preselected_folder=None):
-        if preselected_folder in {"General", "Complete"}:
+        chosen_pre = preselected_folder or self._get_selected_folder_name()
+        if chosen_pre in {"General", "Complete"}:
             messagebox.showinfo("Protected Folder", "This folder can not be edited.")
             return
         editable = [f for f in self.folders if f not in {"General", "Complete"}]
@@ -804,7 +957,7 @@ class TodoManagerApp:
             self.root,
             editable,
             lambda f: self.folder_icons.get(f) or get_default_icon_for_folder(f),
-            preselected_folder,
+            chosen_pre,
         )
         if not dlg.result:
             return
@@ -817,7 +970,6 @@ class TodoManagerApp:
                 self.folder_icons[old_name] = self.db.set_folder_icon(old_name, chosen_icon)
                 target_open = prev_open
             elif new_name in self.folders:
-                # Merge tasks into an existing folder and remove stale metadata for old_name.
                 self.cursor.execute("UPDATE tasks SET folder = ? WHERE folder = ?", (new_name, old_name))
                 for tbl, col in (("folders", "name"), ("folder_states", "folder_name"), ("folder_icons", "folder_name")):
                     self.cursor.execute(f"DELETE FROM {tbl} WHERE {col} = ?", (old_name,))
@@ -843,7 +995,8 @@ class TodoManagerApp:
             messagebox.showerror("Database Error", f"Failed to rename folder:\n{e}")
 
     def delete_folder(self, preselected_folder=None):
-        if preselected_folder in {"General", "Complete"}:
+        chosen_pre = preselected_folder or self._get_selected_folder_name()
+        if chosen_pre in {"General", "Complete"}:
             messagebox.showinfo("Protected Folder", "This folder can not be edited.")
             return
         custom = [f for f in self.folders if f not in {"General", "Complete"}]
@@ -851,7 +1004,7 @@ class TodoManagerApp:
             messagebox.showinfo("Info", "No custom folders available to delete.")
             return
 
-        target = preselected_folder if preselected_folder in custom else custom[0]
+        target = chosen_pre if chosen_pre in custom else custom[0]
         if not messagebox.askyesno("Delete Folder", f"Delete folder '{target}'? Tasks move to 'General'."):
             return
 
@@ -871,11 +1024,10 @@ class TodoManagerApp:
             messagebox.showerror("Database Error", f"Failed to delete folder:\n{e}")
 
     def move_selected_task_to_folder(self):
-        sel = self.tree.selection()
-        if not sel or not sel[0].startswith("task::"):
+        task_id = self._get_selected_task_id()
+        if task_id is None:
             messagebox.showwarning("No Selection", "Please select a task to move.")
             return
-        task_id = int(sel[0].split("task::", 1)[1])
 
         win = tk.Toplevel(self.root)
         win.title("Move to Folder")
@@ -888,17 +1040,8 @@ class TodoManagerApp:
 
         def apply():
             dest = choice_var.get()
-            try:
-                if dest == "Complete":
-                    self.cursor.execute("UPDATE tasks SET folder = ?, completed = 1, progress = 100 WHERE id = ?", (dest, task_id))
-                else:
-                    self.cursor.execute("UPDATE tasks SET folder = ? WHERE id = ?", (dest, task_id))
-                self.conn.commit()
-                win.destroy()
-                self._refresh_tasks_and_ui()
-            except Exception as e:
-                self._safe_rollback()
-                messagebox.showerror("Database Error", f"Failed to move task:\n{e}")
+            win.destroy()
+            self._move_task_to_folder_direct(task_id, dest)
 
         btns = ttk.Frame(frame)
         btns.pack(anchor=tk.E)
@@ -951,7 +1094,8 @@ class TodoManagerApp:
                     dlg.result["more_info"],
                 ),
             )
-            self.db.save_attachments(self.cursor.lastrowid, dlg.result.get("attachments"))
+            self.selected_task_id = self.cursor.lastrowid
+            self.db.save_attachments(self.selected_task_id, dlg.result.get("attachments"))
             self.conn.commit()
             self._refresh_folders_and_icons()
             self._refresh_tasks_and_ui()
@@ -959,15 +1103,14 @@ class TodoManagerApp:
             self._safe_rollback()
             messagebox.showerror("Database Error", f"Failed to create task:\n{e}")
 
-    def edit_task(self):
-        sel = self.tree.selection()
-        if not sel or not sel[0].startswith("task::"):
+    def edit_task(self, task_id=None):
+        tid = task_id if task_id is not None else self._get_selected_task_id()
+        if tid is None:
             messagebox.showwarning("No Selection", "Please select a task to edit")
             return
-        task_id = int(sel[0].split("task::", 1)[1])
         self.cursor.execute(
             "SELECT description, progress, priority, due_date, folder, completed, more_info FROM tasks WHERE id = ?",
-            (task_id,),
+            (tid,),
         )
         row = self.cursor.fetchone()
         if not row:
@@ -989,7 +1132,7 @@ class TodoManagerApp:
             folders=self.folders,
             initial_data=initial,
             on_add_folder=self._ensure_folder_with_icon,
-            initial_attachments=self.db.load_attachments(task_id),
+            initial_attachments=self.db.load_attachments(tid),
         )
         if not dlg.result:
             return
@@ -1010,10 +1153,10 @@ class TodoManagerApp:
                     fname,
                     done_flag,
                     dlg.result["more_info"],
-                    task_id,
+                    tid,
                 ),
             )
-            self.db.save_attachments(task_id, dlg.result.get("attachments"))
+            self.db.save_attachments(tid, dlg.result.get("attachments"))
             self.conn.commit()
             self._refresh_folders_and_icons()
             self._refresh_tasks_and_ui()
@@ -1028,21 +1171,25 @@ class TodoManagerApp:
             self.cursor.execute("DELETE FROM task_attachments WHERE task_id = ?", (task_id,))
             self.cursor.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
             self.conn.commit()
+            if self.selected_task_id == task_id:
+                self.selected_task_id = None
             self._refresh_tasks_and_ui()
         except Exception as e:
             self._safe_rollback()
             messagebox.showerror("Database Error", f"Failed to delete task:\n{e}")
 
     def delete_selected(self):
-        sel = self.tree.selection()
-        if not sel:
-            messagebox.showwarning("No Selection", "Please select a task or folder to delete")
+        tid = self._get_selected_task_id()
+        if tid is not None:
+            self.cursor.execute("SELECT description FROM tasks WHERE id = ?", (tid,))
+            row = self.cursor.fetchone()
+            self._delete_task_by_id(tid, row[0] if row else "")
             return
-        iid = sel[0]
-        if iid.startswith("folder::"):
-            self.delete_folder(preselected_folder=iid.split("folder::", 1)[1])
-        elif iid.startswith("task::"):
-            self._delete_task_by_id(int(iid.split("task::", 1)[1]), self.tree.item(iid, "text"))
+        fname = self._get_selected_folder_name()
+        if fname:
+            self.delete_folder(preselected_folder=fname)
+            return
+        messagebox.showwarning("No Selection", "Please select a task or folder to delete")
 
     def search_tasks(self):
         win = tk.Toplevel(self.root)
@@ -1186,7 +1333,6 @@ class TodoManagerApp:
             return
         abs_path = os.path.abspath(out_path)
         try:
-            # Omit primary key id so exported CSVs remain portable across databases.
             sql = "SELECT description, progress, priority, due_date, completed, folder, sort_order, more_info FROM tasks"
             if scope == "All":
                 self.cursor.execute(f"{sql} ORDER BY sort_order ASC, id ASC")
@@ -1225,7 +1371,6 @@ class TodoManagerApp:
                     raise ValueError("CSV file has no header row.")
                 rows = list(reader)
 
-            # Offset default sort_order past current rows so imported items append cleanly.
             self.cursor.execute("SELECT COALESCE(MAX(sort_order), 0) FROM tasks")
             max_order_row = self.cursor.fetchone()
             base_sort_order = int(max_order_row[0] or 0) if max_order_row else 0
@@ -1288,7 +1433,6 @@ class TodoManagerApp:
 
                 prepared.append((desc, progress_val, priority_val, due_val, done_val, fname, sort_val, more_info))
 
-            # Append into the existing database without deleting current tasks or attachments.
             for fname in folders_to_create:
                 icon = get_default_icon_for_folder(fname)
                 self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (fname,))

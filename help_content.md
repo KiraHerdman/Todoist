@@ -30,6 +30,8 @@ https://github.com/KiraHerdman/Todoist
 
 [Getting Started]
 
+# Getting Started
+
 *Creating a Task*
   • Choose File > New Task, or double-click a folder header to create a task with
     that folder preselected.
@@ -58,25 +60,45 @@ https://github.com/KiraHerdman/Todoist
 *Deleting Items*
   • Select a task or custom folder and use Edit > Delete Selected, or right-click for a context menu.
 
-[Folders & View]
+[View, Filtering and Sorting]
 
-# Organising Tasks, Folders & Views
+# Views
 
-*Folders and Icons*
-  • Create custom folders (up to 50 characters) from File > New Folder.
+The Todoist supports three ways to look at your tasks without changing your underlying folders or SQLite database. Switch between them from *View -> Tree View*, *View -> Kanban Board*, or *View -> Agenda View*, and set your startup choice in *Preferences -> Default layout view on startup*.
 
-  • Use *Edit > Rename Folder* or right-click a custom folder to rename it or change its icon.
+### Tree View
+*Best for:* Hierarchical browsing, expanding/collapsing folders, and fine-grained manual reordering.
 
-*Protected and Reserved Folders/Views*
-  • 'General' and 'Complete' are built-in system folders and cannot be renamed or deleted.
-  • 'All' is reserved as a view filter.
+*How it works:* Groups tasks under their folder nodes (*General*, custom folders, and *Complete*) with columns for *Notes*, *Attached Files*, *Progress*, *Priority*, *Due Date*, and *Status*.
 
-*Drag and Drop*
-  • Drag a task row up or down to reorder it.
-  • Drop a task onto a folder header to move it into that folder.
+*Actions:*
+  • Drag tasks between folders or reorder them within the tree to update *sort_order*.
+  • Click the status column to toggle completion, double-click a task to edit, or right-click for task/folder menus.
 
-*View, Search and Sorting*
-  • Changing folder via (View > Change Folder), searching, or sorting via the View menu applies to only the current session.
+### Kanban Board
+*Best for:* Visual folder-by-folder triage and quick card movement.
+
+*How it works:* Displays one scrollable column per active folder, showing task counts, due-date color highlights, progress, priority, and note/attachment indicators on each card.
+
+*Actions:*
+  • Click *+* in a column header (or double-click the header) to create a task in that folder.
+  • Drag a card horizontally and release over another column to move the task to that folder (dropping into *Complete* marks it complete at 100%).
+  • Click *✓ / ✗* on a card to toggle completion, double-click to edit, or right-click for context actions.
+
+### Agenda View
+*Best for:* Focusing on deadlines rather than folder structure.
+
+*How it works:* Groups matching tasks into *Overdue*, *Due Within 7 Days*, *Upcoming / Later*, and *Completed* sections while keeping each task's original folder visible.
+
+*Actions:*
+  • Click the *Status* column to toggle completion, double-click a task to edit, or right-click for task actions.
+
+### Filtering and Sorting
+*Folder filter & search:* *View -> Change Folder* and *View -> Search Tasks* apply across all three views.
+
+*Sorting:* Session sort modes (*Due Date*, *Progress*, *Priority*, *Manual*) affect query ordering; manual drag-and-drop reordering is specific to *Tree View*.
+
+Please note that **General** and **Complete** are system folders and can not be edited or deleted.
 
 [Due Dates & Alerts]
 
@@ -125,8 +147,6 @@ https://github.com/KiraHerdman/Todoist
   • sort_order  : Optional integer for ordering (defaults to row
                   number if blank).
   • more_info   : Optional notes, max 5,000 characters.
-  • id          : Optional on import (ignored; new IDs are
-                  assigned; included automatically on export).
 
 *Example CSV*
   `description,progress,priority,due_date,completed,folder,sort_order,more_info`
@@ -172,8 +192,10 @@ https://github.com/KiraHerdman/Todoist
     the last state when the program starts.
 
 *Default folder view on startup*
-  • Allows the user to choose if a single folder or all folders are shown when
-    the program next starts.
+  • Allows the user to choose if a single folder or all folders are shown when the program next starts.
+
+*Default Layout View on Startup*
+  • Choose between Tree View, Kanban View and Agenda View.
 
 *Default sort order on startup*
   • Allows the user to choose between sorting on progress or due date.
@@ -193,6 +215,11 @@ https://github.com/KiraHerdman/Todoist
 
 [Change Log]
 # Change Log
+
+*V2.5.0*
+
+ • Added Agenda, Kaban and Tree views.
+ • Updated the help section with the new featurs and fix some errors in the text. 
 
 *V2.0.0*
 
