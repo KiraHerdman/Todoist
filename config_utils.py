@@ -27,7 +27,7 @@ from tkinter import messagebox, ttk
 
 # Application identity and default window layout constants.
 APP_NAME = "The Todoist"
-APP_VERSION = "v2.5.0"
+APP_VERSION = "v2.5.1"
 APP_TITLE_FULL = f"{APP_NAME} {APP_VERSION}"
 DEFAULT_GEOMETRY = "1420x660+100+50"
 

@@ -216,6 +216,10 @@ Please note that **General** and **Complete** are system folders and can not be 
 [Change Log]
 # Change Log
 
+*V2.5.1*
+
+ • Performance Tweeks to the code.
+
 *V2.5.0*
 
  • Added Agenda, Kaban and Tree views.

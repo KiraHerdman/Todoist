@@ -405,7 +405,7 @@ class TodoManagerApp:
         self.selected_task_id = None
         self.selected_folder = folder_name
         if self.active_view_mode == VIEW_KANBAN:
-            self.refresh_active_view()
+            self.kanban_view.update_selection_visuals(None, folder_name)
 
     def _get_selected_task_id(self):
         if self.active_view_mode == VIEW_KANBAN:
@@ -439,6 +439,8 @@ class TodoManagerApp:
         self.session_sort_by = None
         self.selected_task_id = None
         self.selected_folder = None
+        if hasattr(self, "kanban_view"):
+            self.kanban_view._last_render_key = None
         self._reload_after_db_change()
 
     def _refresh_folders_and_icons(self):

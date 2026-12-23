@@ -54,7 +54,11 @@ from theme import LIGHT_THEME, get_theme_palette
 
 
 class KanbanBoardView(ttk.Frame):
-    # Folder-grouped Kanban board with card selection, drag/drop, and context menus.
+    # High-speed folder-grouped Kanban board using Canvas-drawn cards.
+    COL_WIDTH = 310
+    CARD_PAD_X = 6
+    CARD_GAP_Y = 6
+
     def __init__(self, parent, theme, callbacks):
         super().__init__(parent)
         self.theme = theme
@@ -64,6 +68,9 @@ class KanbanBoardView(ttk.Frame):
         self._drag_task_id = None
         self._drag_source_folder = None
         self._column_frames = {}
+        self._column_canvases = {}
+        self._card_rects = {}
+        self._last_render_key = None
 
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
@@ -98,10 +105,50 @@ class KanbanBoardView(ttk.Frame):
             except tk.TclError:
                 pass
 
+    def update_selection_visuals(self, selected_task_id=None, selected_folder=None):
+        # Fast O(1) selection highlight without rebuilding columns or cards.
+        self.selected_task_id = selected_task_id
+        self.selected_folder = selected_folder
+
+        for fname, col in self._column_frames.items():
+            is_sel_col = (fname == selected_folder and selected_task_id is None)
+            try:
+                col.configure(
+                    highlightthickness=2 if is_sel_col else 1,
+                    highlightbackground=self.theme["select_bg"] if is_sel_col else self.theme["border"],
+                )
+            except tk.TclError:
+                pass
+
+        for tid, (col_canvas, rect_id) in list(self._card_rects.items()):
+            is_sel = (tid == selected_task_id)
+            try:
+                col_canvas.itemconfigure(
+                    rect_id,
+                    fill=self.theme["card_selected_bg"] if is_sel else self.theme["card_bg"],
+                    outline=self.theme["select_bg"] if is_sel else self.theme["border"],
+                    width=2 if is_sel else 1,
+                )
+            except tk.TclError:
+                pass
+
     def render(self, folders, folder_icons, tasks, attachment_counts, classify_due_fn, selected_task_id=None, selected_folder=None):
+        render_key = (
+            tuple(folders),
+            tuple((f, folder_icons.get(f)) for f in folders),
+            tuple(tasks),
+            tuple(sorted(attachment_counts.items())),
+        )
+        if render_key == self._last_render_key and self._column_frames:
+            self.update_selection_visuals(selected_task_id, selected_folder)
+            return
+        self._last_render_key = render_key
+
         self.selected_task_id = selected_task_id
         self.selected_folder = selected_folder
         self._column_frames.clear()
+        self._column_canvases.clear()
+        self._card_rects.clear()
 
         for child in self.board_inner.winfo_children():
             child.destroy()
@@ -129,7 +176,7 @@ class KanbanBoardView(ttk.Frame):
                 background=self.theme["column_bg"],
                 highlightthickness=2 if is_selected_col else 1,
                 highlightbackground=self.theme["select_bg"] if is_selected_col else self.theme["border"],
-                width=310,
+                width=self.COL_WIDTH,
                 height=col_h,
             )
             col.grid(row=0, column=col_idx, sticky="ns", padx=(0 if col_idx == 0 else 8, 0), pady=8)
@@ -139,7 +186,7 @@ class KanbanBoardView(ttk.Frame):
             self._column_frames[fname] = col
 
             header = tk.Frame(col, background=self.theme["column_bg"], padx=10, pady=8)
-            header.grid(row=0, column=0, sticky="ew")
+            header.grid(row=0, column=0, columnspan=2, sticky="ew")
             header.columnconfigure(0, weight=1)
 
             lbl = tk.Label(
@@ -163,116 +210,129 @@ class KanbanBoardView(ttk.Frame):
             col_canvas = tk.Canvas(col, background=self.theme["column_bg"], highlightthickness=0)
             col_scroll = ttk.Scrollbar(col, orient=tk.VERTICAL, command=col_canvas.yview)
             col_canvas.configure(yscrollcommand=col_scroll.set)
-            col_canvas.grid(row=1, column=0, sticky="nsew", padx=(6, 0), pady=(0, 6))
+            col_canvas.grid(row=1, column=0, sticky="nsew", padx=(4, 0), pady=(0, 6))
             col_scroll.grid(row=1, column=1, sticky="ns", pady=(0, 6))
+            self._column_canvases[fname] = col_canvas
 
-            cards_frame = tk.Frame(col_canvas, background=self.theme["column_bg"])
-            col_win = col_canvas.create_window((0, 0), window=cards_frame, anchor="nw")
-            cards_frame.bind("<Configure>", lambda _e, c=col_canvas: c.configure(scrollregion=c.bbox("all")))
-            col_canvas.bind("<Configure>", lambda e, c=col_canvas, cw=col_win, cf=cards_frame: (
-                c.itemconfigure(cw, width=max(1, e.width)),
-                cf.configure(width=max(1, e.width)),
-            ))
-
-            if not ftasks:
-                empty_lbl = tk.Label(
-                    cards_frame,
-                    text="Drop tasks here or click +",
-                    font=SMALL_FONT,
-                    background=self.theme["column_bg"],
-                    foreground=self.theme["disabled_fg"],
-                    pady=16,
-                )
-                empty_lbl.pack(fill=tk.X, padx=4)
-                empty_lbl.bind("<Button-1>", lambda _e, fn=fname: self._select_folder(fn))
-                empty_lbl.bind("<Button-3>", lambda e, fn=fname: self.callbacks["folder_context"](e, fn))
-                continue
-
-            for task in ftasks:
-                task_id = task[0]
-                desc = task[1]
-                progress = task[2]
-                priority = str(task[3]).capitalize()
-                try:
-                    due_str = normalize_date_str(task[4])
-                except ValueError:
-                    due_str = task[4]
-                completed_flag = task[5]
-                notes_flag = "Notes" if (task[8] or "").strip() else ""
-                att_count = int(attachment_counts.get(task_id, 0))
-                due_tag = classify_due_fn(due_str, completed_flag)
-                is_selected = (task_id == self.selected_task_id)
-
-                fg_color = (
-                    self.theme["tree_overdue_fg"]
-                    if due_tag == "overdue"
-                    else (self.theme["tree_due_soon_fg"] if due_tag == "due_soon" else self.theme["tree_fg"])
-                )
-                card = tk.Frame(
-                    cards_frame,
-                    background=self.theme["card_selected_bg"] if is_selected else self.theme["card_bg"],
-                    highlightthickness=2 if is_selected else 1,
-                    highlightbackground=self.theme["select_bg"] if is_selected else self.theme["border"],
-                    padx=8,
-                    pady=6,
-                )
-                card.pack(fill=tk.X, padx=4, pady=(0, 6))
-
-                top_row = tk.Frame(card, background=card["background"])
-                top_row.pack(fill=tk.X)
-
-                status_text = "✓" if completed_flag == 1 else "✗"
-                status_btn = tk.Label(
-                    top_row,
-                    text=status_text,
-                    font=DIALOG_BOLD_FONT,
-                    background=card["background"],
-                    foreground=self.theme["success_fg"] if completed_flag == 1 else self.theme["disabled_fg"],
-                    padx=2,
-                )
-                status_btn.pack(side=tk.LEFT, padx=(0, 4))
-                status_btn.bind("<Button-1>", lambda _e, tid=task_id: self.callbacks["toggle_complete"](tid))
-
-                desc_lbl = tk.Label(
-                    top_row,
-                    text=desc,
-                    font=DIALOG_BOLD_FONT,
-                    background=card["background"],
-                    foreground=fg_color,
-                    wraplength=255,
-                    justify=tk.LEFT,
-                    anchor="w",
-                )
-                desc_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-                meta_parts = [f"{priority}", f"Due: {due_str}", f"{progress}%"]
-                if notes_flag:
-                    meta_parts.append(notes_flag)
-                if att_count:
-                    meta_parts.append(f"Files: {att_count}")
-
-                meta_lbl = tk.Label(
-                    card,
-                    text="  •  ".join(meta_parts),
-                    font=SMALL_FONT,
-                    background=card["background"],
-                    foreground=self.theme["disabled_fg"],
-                    anchor="w",
-                    justify=tk.LEFT,
-                )
-                meta_lbl.pack(fill=tk.X, pady=(4, 0))
-
-                for w in (card, top_row, desc_lbl, meta_lbl):
-                    w.bind("<ButtonPress-1>", lambda e, tid=task_id, fn=fname: self._on_card_press(e, tid, fn))
-                    w.bind("<ButtonRelease-1>", lambda e, tid=task_id, fn=fname: self._on_card_release(e, tid, fn))
-                    w.bind("<Double-1>", lambda _e, tid=task_id: self.callbacks["edit_task"](tid))
-                    w.bind("<Button-3>", lambda e, tid=task_id: self.callbacks["task_context"](e, tid))
+            self._draw_column_cards(col_canvas, fname, ftasks, attachment_counts, classify_due_fn)
 
         self.board_inner.update_idletasks()
         bbox = self.canvas.bbox("all")
         if bbox:
             self.canvas.configure(scrollregion=bbox)
         self.canvas.xview_moveto(0)
+
+    def _draw_column_cards(self, col_canvas, fname, ftasks, attachment_counts, classify_due_fn):
+        inner_w = self.COL_WIDTH - 28
+        y = 4
+
+        if not ftasks:
+            empty_id = col_canvas.create_text(
+                inner_w // 2,
+                22,
+                text="Drop tasks here or click +",
+                font=SMALL_FONT,
+                fill=self.theme["disabled_fg"],
+            )
+            col_canvas.tag_bind(empty_id, "<Button-1>", lambda _e, fn=fname: self._select_folder(fn))
+            col_canvas.tag_bind(empty_id, "<Button-3>", lambda e, fn=fname: self.callbacks["folder_context"](e, fn))
+            col_canvas.configure(scrollregion=(0, 0, inner_w, 50))
+            return
+
+        for task in ftasks:
+            tid = task[0]
+            desc = task[1]
+            progress = task[2]
+            priority = str(task[3]).capitalize()
+            try:
+                due_str = normalize_date_str(task[4])
+            except ValueError:
+                due_str = task[4]
+            completed_flag = task[5]
+            notes_flag = "Notes" if (task[8] or "").strip() else ""
+            att_count = int(attachment_counts.get(tid, 0))
+            due_tag = classify_due_fn(due_str, completed_flag)
+            is_selected = (tid == self.selected_task_id)
+
+            fg_color = (
+                self.theme["tree_overdue_fg"]
+                if due_tag == "overdue"
+                else (self.theme["tree_due_soon_fg"] if due_tag == "due_soon" else self.theme["tree_fg"])
+            )
+
+            card_tag = f"card::{tid}"
+            status_tag = f"status::{tid}"
+
+            rect_id = col_canvas.create_rectangle(
+                self.CARD_PAD_X,
+                y,
+                inner_w - self.CARD_PAD_X,
+                y + 52,
+                fill=self.theme["card_selected_bg"] if is_selected else self.theme["card_bg"],
+                outline=self.theme["select_bg"] if is_selected else self.theme["border"],
+                width=2 if is_selected else 1,
+                tags=(card_tag,),
+            )
+
+            col_canvas.create_text(
+                self.CARD_PAD_X + 10,
+                y + 10,
+                text="✓" if completed_flag == 1 else "✗",
+                font=DIALOG_BOLD_FONT,
+                fill=self.theme["success_fg"] if completed_flag == 1 else self.theme["disabled_fg"],
+                anchor="nw",
+                tags=(card_tag, status_tag),
+            )
+
+            desc_id = col_canvas.create_text(
+                self.CARD_PAD_X + 28,
+                y + 9,
+                text=desc,
+                font=DIALOG_BOLD_FONT,
+                fill=fg_color,
+                width=inner_w - 48,
+                anchor="nw",
+                tags=(card_tag,),
+            )
+            desc_bbox = col_canvas.bbox(desc_id)
+            desc_bottom = desc_bbox[3] if desc_bbox else (y + 26)
+
+            meta_parts = [priority, f"Due: {due_str}", f"{progress}%"]
+            if notes_flag:
+                meta_parts.append(notes_flag)
+            if att_count:
+                meta_parts.append(f"Files: {att_count}")
+
+            meta_y = desc_bottom + 5
+            col_canvas.create_text(
+                self.CARD_PAD_X + 10,
+                meta_y,
+                text="  •  ".join(meta_parts),
+                font=SMALL_FONT,
+                fill=self.theme["disabled_fg"],
+                anchor="nw",
+                tags=(card_tag,),
+            )
+
+            card_bottom = meta_y + 20
+            col_canvas.coords(rect_id, self.CARD_PAD_X, y, inner_w - self.CARD_PAD_X, card_bottom)
+            self._card_rects[tid] = (col_canvas, rect_id)
+
+            col_canvas.tag_bind(status_tag, "<Button-1>", lambda _e, t=tid: self.callbacks["toggle_complete"](t))
+            col_canvas.tag_bind(card_tag, "<ButtonPress-1>", lambda e, t=tid, fn=fname: self._on_card_press(e, t, fn))
+            col_canvas.tag_bind(card_tag, "<ButtonRelease-1>", lambda e, t=tid, fn=fname: self._on_card_release(e, t, fn))
+            col_canvas.tag_bind(card_tag, "<Double-1>", lambda _e, t=tid: self.callbacks["edit_task"](t))
+            col_canvas.tag_bind(card_tag, "<Button-3>", lambda e, t=tid: self.callbacks["task_context"](e, t))
+
+            y = card_bottom + self.CARD_GAP_Y
+
+        col_canvas.configure(scrollregion=(0, 0, inner_w, y + 6))
+        col_canvas.bind(
+            "<MouseWheel>",
+            lambda e, c=col_canvas: c.yview_scroll(int(-1 * (e.delta / 120)), "units"),
+        )
+        col_canvas.bind("<Button-4>", lambda _e, c=col_canvas: c.yview_scroll(-1, "units"))
+        col_canvas.bind("<Button-5>", lambda _e, c=col_canvas: c.yview_scroll(1, "units"))
 
     def _select_folder(self, fname):
         self.callbacks["select_folder"](fname)
@@ -281,6 +341,7 @@ class KanbanBoardView(ttk.Frame):
         self._drag_task_id = task_id
         self._drag_source_folder = folder_name
         self.callbacks["select_task"](task_id, folder_name)
+        self.update_selection_visuals(task_id, folder_name)
 
     def _on_card_release(self, event, task_id, folder_name):
         dragged = self._drag_task_id
@@ -291,6 +352,7 @@ class KanbanBoardView(ttk.Frame):
             return
         target_folder = self._folder_at_root_x(event.x_root)
         if target_folder and target_folder != source_folder:
+            self._last_render_key = None
             self.callbacks["move_task"](task_id, target_folder)
 
     def _folder_at_root_x(self, x_root):
