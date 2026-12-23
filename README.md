@@ -16,6 +16,8 @@ I do use this myself, on Linux Mint 27 Cinnamon Edition, to manage the idea's I 
 
 - View only one folder or all folders.
 
+- 3 different views - Agenda, Kaban and Tree.
+
 - Ablle to print one folder or all folders, with a print preview and the option to either print to a printer or save to PDF.
 
 - Import and Export all tasks or just one folder to a CSV file.
