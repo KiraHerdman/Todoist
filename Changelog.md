@@ -1,5 +1,27 @@
 # The Todoist - Changelog.
+V3.0.3
 
+ - Big Fixes.
+
+V3.0.2
+
+ - Bug Fixes.
+
+V3.0.1
+
+ - Added a tabbed Ribbon Menu alongside the Classic Menu, so you can switch between whichever layout you prefer.
+ - Added the ability to use more than one database.
+ - Added Light and Dark desktop themes matching KDE Breeze, GNOME Adwaita, XFCE Greybird, and Linux Mint Cinnamon.
+ - Added alternating row tints across Tree and Agenda views to make lists easier to read.
+ - Added a pop-up calendar date picker when creating or editing tasks. (Disabled X11 systems due to poor performance).
+ - Added the ability to reorder custom folders manually and drag-and-drop columns in Kanban view.
+ - Added the ability to compact the database to reclaim disk space after deleting tasks and attachments.
+ - Added Task Details & Markdown Notes — Displays a live, read-only preview of the selected task's metadata along with its Markdown-formatted notes below the main workspace, with the option to turn it off in preferences.
+ - Added duplicate detection when importing CSV files, asking whether you want to import or skip matching tasks.
+ - Increased limits to 5 file attachments per task and 8,000 characters for task notes.
+ - Redesigned all pop-up windows for a cleaner, more consistent look.
+ - Performance improvements across the whole program.
+ 
 V2.5.1
 
 - Performance Tweeks.
