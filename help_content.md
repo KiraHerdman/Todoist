@@ -1,297 +1,373 @@
 [About The Todoist]
 # Welcome to {APP_TITLE_FULL}
 
-The Todoist is a To-Do manager in the vain of the old Microsoft To-Do program.
+The Todoist is a straightforward, easy-to-use task manager inspired by classic to-do list applications.
 
-I started this as a hobby project as when I was looking for a good To-Do manager that was free, and could be used on more than one Linux machine. I couldn't find one that had all the features I wanted.
+I originally started this as a hobby project because I wanted a free to-do manager that I could easily use across more than one Linux computer, without any features locked behind a paid subscription.
 
-So in with that in mind the main aim for *The Todoist* is to create a To-Do manager that is fully featured, that can be used on multiple PC's running Linux and be without any features that are behind a subscription.
+With that in mind, the main aim of *The Todoist* is to give you a full-featured task organiser that works smoothly on multiple PCs and keeps all of your lists, notes, and files neatly together in one place.
 
-I do use this myself, on Linux Mint 27 Cinnamon Edition, to manage the idea's I have for the programs I am writing.
+I use this myself on Linux Mint 27 Cinnamon Edition to keep track of ideas for the programs I am writing.
 
-If you find a bug or want a feature added please leave a message on my GitHub page.
+If you spot a problem or would like to suggest a new feature, please leave a message on my GitHub page:
 
 https://github.com/KiraHerdman/Todoist
 
-*The .deb version has been tested on the following distros*
+*The .deb version has been tested on the following systems:*
 
  • Linux Mint 27 Cinnamon
  • Debian 13 XFCE
  • Ubuntu 26.04 LTS
  • Zorin OS 18.2 Core
 
-*The Flatpak has been tested on the following systems*
+*The Flatpak version has been tested on the following systems:*
 
  • Linux Mint 27 Cinnamon
  • Zorin OS 18.2 Core
  • Fedora Workstation 45
 
-*Please note some features in the Flatpak verison might require additional permissions to work.*
+*Please note: some features in the Flatpak version (such as opening attached files or printing directly) may require extra system permissions to work properly.*
 
 [Getting Started]
 
 # Getting Started
 
+When you open {APP_TITLE_FULL} for the very first time, you will be asked whether you want to start a brand-new task list or open an existing one from your computer.
+
+*Choosing Your Menu Style*
+  • **Ribbon Menu:** The default tabbed toolbar at the top of the window, grouping everyday buttons into *Home*, *View*, *Database*, and *Help* tabs.
+  • **Classic Menu:** A traditional drop-down menu bar (*File*, *Edit*, *View*, *Help*). You can switch between the two at any time using the toggle button in the top-right corner or via *Preferences*.
+
 *Creating a Task*
-  • Choose File > New Task, or double-click a folder header to create a task with
-    that folder preselected.
+  • Click **+ New Task** on the *Home* tab (or choose *File > New Task* in the Classic Menu), or simply double-click any folder header to create a task already placed inside that folder.
 
-*Task Field Limits*
-  • Description: Up to 150 characters (required)
-  • More Information: Up to 5,000 characters (optional notes)
-  • Due Date: DD-MM-YYYY format
-  • Progress: 0% to 100%
-  • Priority: Low, Medium, or High
+*What You Can Add to a Task*
+  • **Description:** A short summary of what needs doing (up to 150 characters, required).
 
-*File Attachments*
-  • Attach up to 3 files per task (max 2 MB each).
-  • Attachments are stored inside the SQLite database; attach, download, open 
-    with your default app, or delete them while editing.
+  • **Folder:** Group your task into a folder (defaults to *General*). You can also create a new folder right from the task window (up to 40 characters).
+
+  • **Progress:** Track how far along you are from 0% to 100%.
+
+  • **Priority:** Mark a task as *Low*, *Medium*, or *High*.
+
+  • **Due Date:** Enter a date in `DD-MM-YYYY` or `DD/MM/YYYY` format, or click **Pick...** to choose a date from a pop-up calendar.
+
+  • **More Information:** Optional detailed notes (up to 8,000 characters). You can format your notes using simple symbols like `#` for headings, `**bold**`, `*italic*`, `` `code` ``, quotes (`>`), and bullet points.
+
+
+*Attaching Files to a Task*
+  • You can attach up to 5 files to each task (up to 2 MB per file).
+
+  • Your attached files are saved safely inside your task list file so they travel with your tasks. While editing a task, you can attach new files, download copies back to your computer, open them in your usual desktop app, or remove them.
 
 *Selecting and Editing Tasks*
-  • Click once to select a task.
-  • Double-click a row (outside Status) or right-click and choose Edit Task / Files
-    to edit.
+  • Click once on a task to select it.
+
+  • Double-click a task (or right-click it and choose **Edit Task...**) to change its details, notes, or attached files.
 
 *Completing Tasks*
-  • Click the Status column (✓ / ✗) or right-click a task.
-  • Completed tasks move to 'Complete' and set progress to 100%.
+  • Select the task and either press the **Spacebar**, click the status circle (`○` / `✓`), or right-click a task and choose **Toggle Completed**.
+
+  • Completed tasks are marked with a tick (`✓`), set to 100% progress, and moved automatically into the **Complete** folder.
 
 *Deleting Items*
-  • Select a task or custom folder and use Edit > Delete Selected, or right-click for a context menu.
+  • Select a task or a custom folder and click **Delete** (or press the **Delete** key on your keyboard). You can also right-click any item for quick options.
 
 [View, Filtering and Sorting]
 
-# Views
+# Views, Filtering and Sorting
 
-The Todoist supports three ways to look at your tasks without changing your underlying folders or SQLite database. Switch between them from *View -> Tree View*, *View -> Kanban Board*, or *View -> Agenda View*, and set your startup choice in *Preferences -> Default layout view on startup*.
+The Todoist gives you three different ways to view your tasks without changing your folders or losing any information. Switch between them from the **View** tab (or the **View** menu) at any time.
 
 ### Tree View
-*Best for:* Hierarchical browsing, expanding/collapsing folders, and fine-grained manual reordering.
+*Best for:* Browsing folders in an expandable list and organising tasks neatly.
 
-*How it works:* Groups tasks under their folder nodes (*General*, custom folders, and *Complete*) with columns for *Notes*, *Attached Files*, *Progress*, *Priority*, *Due Date*, and *Status*.
+*How it works:* Shows your folders (*General*, your own custom folders, and *Complete*) with tasks tucked underneath them. Each row shows the folder, whether notes or files are attached, progress percentage, priority, due date, and completion status.
 
-*Actions:*
-  • Drag tasks between folders or reorder them within the tree to update *sort_order*.
-  • Click the status column to toggle completion, double-click a task to edit, or right-click for task/folder menus.
+*Handy actions:*
+  • Click the arrow next to a folder to expand or collapse it.
+
+  • Drag and drop a task onto another folder to move it.
+
+  • Click the *Done* column (`○` / `✓`) to tick a task off, double-click a task to edit it, or right-click any task or folder for more options.
 
 ### Kanban Board
-*Best for:* Visual folder-by-folder triage and quick card movement.
+*Best for:* Seeing all your folders side by side like sticky-note columns on a board.
 
-*How it works:* Displays one scrollable column per active folder, showing task counts, due-date color highlights, progress, priority, and note/attachment indicators on each card.
+*How it works:* Displays each folder as a vertical column containing task cards. Each card shows a coloured priority stripe, a progress bar, the due date, and whether notes or files are attached.
 
-*Actions:*
-  • Click *+* in a column header (or double-click the header) to create a task in that folder.
-  • Drag a card horizontally and release over another column to move the task to that folder (dropping into *Complete* marks it complete at 100%).
-  • Click *✓ / ✗* on a card to toggle completion, double-click to edit, or right-click for context actions.
+*Handy actions:*
+  • Click **+** at the top of any column (or double-click the column header) to add a task straight into that folder.
+
+  • Drag a task card across to another column to move it (dropping a card into *Complete* marks it as finished).
+
+  • Drag custom folder headers left or right to rearrange the order of your columns.
+
+  • Click `○` or `✓` on a card to toggle completion, or double-click a card to edit it.
 
 ### Agenda View
-*Best for:* Focusing on deadlines rather than folder structure.
+*Best for:* Focusing on upcoming deadlines rather than folders.
 
-*How it works:* Groups matching tasks into *Overdue*, *Due Within 7 Days*, *Upcoming / Later*, and *Completed* sections while keeping each task's original folder visible.
+*How it works:* Automatically groups your tasks into four time-based sections: **Overdue**, **Due Within 7 Days**, **Upcoming / Later**, and **Completed**, while still showing which folder each task belongs to and how many days remain.
 
-*Actions:*
-  • Click the *Status* column to toggle completion, double-click a task to edit, or right-click for task actions.
+*Handy actions:*
+  • Click the *Done* column to tick off a task, double-click a task to edit it, or right-click for quick actions.
 
-### Filtering and Sorting
-*Folder filter & search:* *View -> Change Folder* and *View -> Search Tasks* apply across all three views.
+### Filtering, Searching and Sorting
+  • **Folder Filter & Search:** Use **Folder...** to view one specific folder at a time, **Search** to find tasks by keyword (across descriptions, folders, priorities, and notes), and **All Tasks** to clear your filters. These work across all three views.
 
-*Sorting:* Session sort modes (*Due Date*, *Progress*, *Priority*, *Manual*) affect query ordering; manual drag-and-drop reordering is specific to *Tree View*.
+  • **Sorting:** Choose whether to sort your tasks by **Due Date**, **Progress**, **Priority**, or **Manual** order.
 
-Please note that **General** and **Complete** are system folders and can not be edited or deleted.
+  • **System Folders:** Please note that **General** and **Complete** are built-in folders and cannot be renamed or deleted.
 
 [Due Dates & Alerts]
 
 # Due Dates, Colour Coding & Startup Alerts
 
 *Date Format*
-  • All due dates use DD-MM-YYYY (for example, 25-12-2026).
+  • All due dates use the British **DD-MM-YYYY** format (for example, 25-12-2026). When creating or editing a task, you can type the date directly (in `DD-MM-YYYY`, `DD/MM/YYYY`, or `YYYY-MM-DD` format) or click **Pick...** to select it from the calendar.
 
-*Row Highlighting (Uncompleted Tasks)*
-  • Orange text: Due in less than 7 days.
-  • Red text: Past the due date.
-  • Default text: Due in 7 or more days, or completed.
+*Colour Highlights (Uncompleted Tasks)*
+  • **Amber / Orange text:** Due in less than 7 days.
+  • **Red text:** Past the due date (overdue).
+  • **Standard text:** Due in 7 or more days, or already completed.
 
-*Startup Attention Dialog*
-  • When enabled in Preferences, opening the app shows 'Tasks that need
-    attention' with each folder due within 7 days and each overdue
-    folder listed on its own line with the number of tasks due.
+*Startup Reminders*
+  • When switched on in *Preferences*, opening the app displays a **Tasks that need attention** summary window. It lists each folder that has tasks due within 7 days or overdue, along with how many tasks need your attention.
 
 *Status Bar*
-  • The bottom bar displays Total Number of Tasks, tasks due in
-    <7 days, and overdue tasks.
+  • The bar along the very bottom of the main window always shows your current filter, total number of tasks, tasks due within 7 days, and overdue tasks, as well as the name of the task list file currently open.
 
 [CSV Import & Export]
 
-# CSV Import & Export Format
+# Spreadsheet (CSV) Import & Export
+
+You can export your tasks to a CSV spreadsheet file to view in programs like LibreOffice Calc, or import tasks from an existing CSV file (up to 5 MB).
 
 *Default Folder*
-  • CSV import and export dialogs default to your Documents folder.
+  • Import and export windows open in your **Documents** folder by default.
 
-*Exporting File > Export to CSV*
-  • Export all tasks or only tasks from a selected folder.
+*Exporting Tasks*
+  • Click **Export CSV** on the *Database* tab (or *File > Export CSV...* in the Classic Menu).
 
-*Importing File > Import from CSV*
-  • Import a CVS file into the current database.
+  • You can choose to export all of your tasks or just the tasks inside a single folder.
 
-*Expected CSV Columns (UTF-8 with header row)*
-  • description : Required text, max 150 characters.
-  • progress    : Integer from 0 to 100 (for example, 0, 50, 100).
-  • priority    : Priority label (Low, Medium, or High).
-  • due_date    : Date in DD-MM-YYYY format (legacy YYYY-MM-DD is
-                  also accepted on import and normalized).
-  • completed   : 0 (not completed) or 1 (completed).
-  • folder      : Folder name, max 50 characters (defaults to
-                  'General' if blank; forced to 'Complete' when
-                   completed is 1).
-  • sort_order  : Optional integer for ordering (defaults to row
-                  number if blank).
-  • more_info   : Optional notes, max 5,000 characters.
+*Importing Tasks*
+  • Click **Import CSV** on the *Database* tab (or *File > Import CSV...* in the Classic Menu).
 
-*Example CSV*
-  `description,progress,priority,due_date,completed,folder,sort_order,more_info`
-  `"Prepare Q1 report",25,High,20-01-2027,0,"Work",1,"Include revenue summary"`
-  `"Buy groceries",0,Medium,18-12-2026,0,"General",2,"Milk, eggs, bread"`
-  `"Renew domain",100,Low,01-12-2026,1,"Complete",3,"Completed early"`
+  • Imported tasks are added to your current task list without deleting your existing tasks. Any folders named in the spreadsheet that do not exist yet will be created automatically.
+
+  • If the CSV contains tasks that already exist in your database, *The Todoist* will ask whether you want to **Import Duplicates** or **Skip Duplicates**.
+
+*Spreadsheet Columns (UTF-8 with a header row)*
+  • `id`          : Optional task ID (included automatically when exporting).
+  • `description` : Required task title (up to 150 characters).
+  • `progress`    : A whole number from 0 to 100 (for example, 0, 50, or 100).
+  • `priority`    : Priority label (`Low`, `Medium`, or `High`).
+  • `due_date`    : Due date in `DD-MM-YYYY` format (`DD/MM/YYYY` and `YYYY-MM-DD` are also accepted and converted automatically).
+  • `completed`   : `0` for not completed, or `1` (`true` / `yes`) for completed.
+  • `folder`      : Folder name, up to 40 characters (defaults to `General` if left blank, or `Complete` if `completed` is `1`).
+  • `more_info`   : Optional task notes (up to 8,000 characters).
+
+*Example CSV Layout*
+  `description,progress,priority,due_date,completed,folder,more_info`
+  `"Prepare Q1 report",25,High,20-01-2027,0,"Work","Include revenue summary"`
+  `"Buy groceries",0,Medium,18-12-2026,0,"General","Milk, eggs, bread"`
+  `"Renew domain",100,Low,01-12-2026,1,"Complete","Completed early"`
 
 [Keyboard Shortcuts]
 
 # Keyboard Shortcuts
 
-  • Ctrl+N         — Create a new task
-  • Ctrl+Shift+N   — Create a new folder
-  • Ctrl+E         — Edit selected task / attachments
-  • Delete         — Delete selected task or custom folder
-  • Ctrl+M         — Move selected task to a folder
-  • Ctrl+R         — Rename folder & choose emoji icon
-  • Ctrl+Shift+F   — Delete a custom folder
-  • Ctrl+G         — Change folder view filter (session only)
-  • Ctrl+F         — Search tasks by description
-  • Ctrl+A         — Show all tasks (reset filters & session sort)
-  • Ctrl+P         — Sort tasks by priority (session only)
-  • Ctrl+D         — Sort tasks by due date (session only)
-  • Ctrl+Shift+P   — Open Print dialog (A4 Preview, PDF, Printer)
-  • Ctrl+Shift+E   — Export tasks to CSV
-  • Ctrl+Shift+I   — Import tasks from CSV
-  • Ctrl+,         — Open Preferences
-  • Ctrl+Shift+C   — Delete completed tasks
-  • Ctrl+Q         — Exit program
-  • F1             — Open Help system
+## MAIN WINDOW SHORTCUTS
+
+Ctrl+N              Create a new task
+Ctrl+F              Search tasks by description, folder, priority, or notes
+Ctrl+P              Open the Print / Export Report window
+Ctrl+Q              Quit the application
+F1                  Open this Help window
+Enter               Edit the currently selected task
+Space               Tick or untick the selected task as completed
+Delete              Delete the selected task
+
+
+## TASK EDITOR WINDOW (NEW / EDIT TASK)
+
+Enter               Save task (when cursor is outside the 'More Information' notes box)
+Ctrl+Enter          Save task from anywhere in the window (including inside notes)
+Ctrl+S              Save task
+Escape              Cancel and close without saving
+
+
+## FOLDER EDITOR WINDOW (NEW / RENAME FOLDER)
+
+Enter               Save folder
+Ctrl+S              Save folder
+Escape              Cancel and close
+
+
+## CALENDAR DATE PICKER
+
+Ctrl+Left           Go to the previous month
+Ctrl+Right          Go to the next month
+Enter               Confirm the highlighted date
+Escape              Close the calendar without changing the date
+
+
+## PRINT PREVIEW WINDOW
+
+Left / Page Up      Go to the previous page
+Right / Page Down   Go to the next page
+Ctrl+P              Send directly to your printer
+Ctrl+S              Save preview as a PDF file
+Escape              Close Print Preview
+
+
+## HELP WINDOW
+
+Escape              Close the Help window
+Ctrl+W              Close the Help window
+
+
+## CONFIRMATION & MESSAGE WINDOWS
+
+Enter               Confirm / OK
+Escape              Cancel / Close / Skip Duplicates
 
 [Print, Preferences & Backup]
-# Printing, Preferences and Backups
 
-*Print Dialog File > Print*
-  • Choose to print all tasks or a single folder.
-  • Includes options to view a Print Preview, Save as PDF and Print to Printer.
+# Printing, Preferences & Backups
 
-*The following are in File > Preferences*
+*Printing & Reports (Database > Print... or File > Print / Export PDF...)*
 
-*Folder State when program opens*
-  • Allows the user to choose if all the folders are open, closed or remembers
-    the last state when the program starts.
+  • Choose whether to include all tasks or a single folder.
 
-*Default folder view on startup*
-  • Allows the user to choose if a single folder or all folders are shown when the program next starts.
+  • Depending on your setup, you can view an on-screen Print Preview, save a neatly formatted A4 PDF report, or send your list straight to a printer.
 
-*Default Layout View on Startup*
-  • Choose between Tree View, Kanban View and Agenda View.
+*Customising Your Setup (Preferences)*
+Open **Preferences** from the *Home* tab (or *File > Preferences...*) to tailor how the app behaves. All changes save automatically and take effect straight away:
 
-*Default sort order on startup*
-  • Allows the user to choose between sorting on progress or due date.
+  • **Folder state on open:** Choose whether folders start all expanded, all collapsed, or remember how you left them.
 
-*Startup Reminders*
-  • Turn on or off the reminders of due/overdue tasks when the program starts.
+  • **Default folder filter:** Pick whether the app opens showing *All* folders or one specific folder.
 
-*Database Backup and Restore*
-  • Backup Database: Saves a backup copy of your data to a folder of your choosing.
-  • Import Database: Replaces your current data from a selected after saving a backup copy of the current database in the current database location.
+  • **Default layout view:** Choose whether to start in *Tree View*, *Kanban Board*, or *Agenda View*.
 
-*Database Storage Location*
-  • Allows you to move the current database to a new location e.g. a Nextcloud or Dropbox sync folder so the same database can be used on multiple computers.
+  • **Default sort order:** Choose between *Due Date*, *Progress*, *Priority*, or *Manual* order on startup.
 
-*Syncing Tip*
-  • Close the app before syncing or opening the database on another computer. The program will warn you if the current database is in use by another copy of {APP_TITLE_FULL}.
+  • **Desktop theme:** Pick from Light and Dark colour themes styled to match popular Linux desktops (KDE Breeze, GNOME Adwaita, XFCE Greybird, and Linux Mint Cinnamon).
+
+  • **Menu style:** Switch between the tabbed *Ribbon Menu* and the traditional *Classic Menu*.
+
+  • **Startup reminders:** Turn the due/overdue task alert window on or off when opening the app.
+
+  • **Kanban columns:** Choose whether to hide the *General* column when viewing your Kanban board.
+
+  • **Task Details & Markdown Notes Pane:** You can hide the Task Details & Markdown Notes pane to give the Tree View, Kanban Board, or Agenda View more vertical space 
+
+*Managing, Backing Up & Compacting Your Task List*
+All of your tasks, folders, notes, and attached files are stored in a single `.db` file on your computer. On the **Database** tab (or under **File** in the Classic Menu), you can:
+
+  • **Open / New / Save As:** Switch between different task list files, start a fresh list, or save a copy somewhere new.
+
+  • **Backup:** Save a dated backup copy of your entire task list to a safe folder of your choice.
+
+  • **Restore:** Replace your current list with tasks from an earlier backup file.
+
+  • **Compact:** Rebuild the database file to permanently reclaim disk space left behind after deleting tasks or large file attachments.
+
+*Tip for Using Across Multiple Computers*
+  • Use **Save As** (or **Open**) to store your `.db` file inside a synced cloud folder such as Nextcloud or Dropbox so you can access the same tasks on different PCs. Always close *The Todoist* on one computer before opening the same file on another so your changes stay safely in sync.
 
 [Change Log]
 # Change Log
 
+*V3.0.3*
+
+ • Big Fixes.
+
+*V3.0.2*
+
+ • Bug Fixes.
+
+*V3.0.1*
+
+ • Added a tabbed Ribbon Menu alongside the Classic Menu, so you can switch between whichever layout you prefer.
+ • Added the ability to use more than one database.
+ • Added Light and Dark desktop themes matching KDE Breeze, GNOME Adwaita, XFCE Greybird, and Linux Mint Cinnamon.
+ • Added alternating row tints across Tree and Agenda views to make lists easier to read.
+ • Added a pop-up calendar date picker when creating or editing tasks. (Disabled X11 systems due to poor performance).
+ • Added the ability to reorder custom folders manually and drag-and-drop columns in Kanban view.
+ • Added the ability to compact the database to reclaim disk space after deleting tasks and attachments.
+ • Added Task Details & Markdown Notes — Displays a live, read-only preview of the selected task's metadata along with its Markdown-formatted notes below the main workspace, with the option to turn it off in preferences.
+ • Added duplicate detection when importing CSV files, asking whether you want to import or skip matching tasks.
+ • Increased limits to 5 file attachments per task and 8,000 characters for task notes.
+ • Redesigned all pop-up windows for a cleaner, more consistent look.
+ • Performance improvements across the whole program.
+
 *V2.5.1*
 
- • Performance Tweeks to the code.
+ • Performance improvements to make the application feel snappier.
 
 *V2.5.0*
 
- • Added Agenda, Kaban and Tree views.
- • Updated the help section with the new featurs and fix some errors in the text. 
+ • Added Agenda, Kanban, and Tree views.
+ • Updated the help section with the new features and corrected text errors.
 
 *V2.0.0*
 
- • Added markdown formatting in the notes section of the tasks.
- • Added an option to sort manually, so you can drag and drop your tasks how you like.
- • Fixed formatting problems in the print preview.
- • Fixed when immporting a CSV it doesn't delete all the tasks in the currnet database.
- • Changed the way the app is themed so it looks more consistent over the most popular Debian based Linux distributions.
- • Code optimisations.
+ • Added Markdown formatting in the notes section of tasks.
+ • Added a manual sort option so you can arrange tasks in your preferred order.
+ • Fixed formatting issues in the print preview.
+ • Updated CSV importing so it adds to your existing tasks rather than replacing them.
+ • Improved visual styling across popular Debian-based Linux distributions.
+ • General performance improvements.
 
 *V1.2.2*
 
- • Fixed a bug where when you created a new folder you chouldn't choose a custom icon for it.
+ • Fixed an issue where creating a new folder did not let you pick a custom icon straight away.
 
 *V1.2.1 (INTERNAL USE ONLY)*
 
-  • Fixed a bug in the printing system where notes got jumbled up.
-  • Added the option to save to PDF from the print preview window.
-  • Some more optimisation of the code.
+ • Fixed a printing issue where task notes could become jumbled.
+ • Added the option to save as PDF directly from the print preview window.
+ • Further code refinements.
 
 *V1.2.0 (INTERNAL ONLY)*
 
-  • Re-worked the print engine so the results are better formatted. Applied the same logic to the print preview and export to PDF options as well.
-  • Added an option to print directly from the print preview window.
-  • Added the changelog into the help system.
-  • The help system now uses markdown for better formatting.
-  • Optimised the code.
+ • Reworked the printing layout for clearer formatting across Print Preview and PDF export.
+ • Added direct printing from the print preview window.
+ • Added the Change Log into the Help window.
+ • Added Markdown formatting support to the Help viewer.
 
 *V1.1.4 (INTERNAL ONLY)*
 
-  • Fixed a bug in how The Todoest is compiled to a .deb file, which was slowing down the program at startup and showing the busy cursor for about 10 seconds after the program started.
-  • More documentation in the help system, mainly the full GPLv3 Licence text.
+ • Fixed a packaging issue in the `.deb` build that slowed down startup and left a busy cursor showing for several seconds.
+ • Added the full GPLv3 licence text to the Help documentation.
 
 *V1.1.0 (INTERNAL ONLY)*
 
-  • Added an option to add 3 files, at no more than 2Mb each, to each task. Also changed the main view to show if there are any files attached to a task and show the number of files. If there are none it will show 0.
+ • Added the ability to attach up to 3 files (up to 2 MB each) per task, and displayed attachment counts in the main view.
 
 *V1.0.6 (INTERNAL ONLY)*
 
-  • Improved the help system to the 2 pane system instead one large wall of
-    text.
-  • Added more information into the help system.
-  • Added the database info to the about dialog box.
-  • Added icons to the folders.
+ • Upgraded the Help window to a two-pane layout with a topic list instead of a single wall of text.
+ • Expanded the Help guides and added database details to the About window.
+ • Added custom icons for folders.
 
 *V1.0.0 (INTERNAL ONLY)*
 
-  • Renamed the app to the Todoist from its basic name.
-  • Created the program icon.
-  • Added the ability to have folders, and the user to create folders.
-  • Added the ability to move the database to another location.
-  • Added the ability to add notes (up to 5000 characters) to each task.
-  • Added the ability to export and import CSV's.
-  • Added the ability to make a backup and to restore the database.
-  • Added the view options.
-  • Added the Preferences Panel.
-  • Added the right click menu to the main interface.
-  • The app now remembers its position when closed.
-  • Changed a lot of the code so it went from a single file to multiple files to make it easier to maintain.
+ • Named the application *The Todoist* and created the program icon.
+ • Added custom folders, task notes (up to 5,000 characters), CSV import/export, database backup/restore, view filters, and the Preferences window.
+ • Added right-click menus and automatic window size/position memory.
 
 *V0.6 (INTERNAL ONLY)*
 
-  • Made a lot of tweaks to the interface.
-  • Added the ability to Print.
+ • Refined the main interface and added basic printing support.
 
 *V0.3.0 (INTERNAL ONLY)*
 
-  • Very basic concept release - was my first ever attempt at a Python program.
+ • Very early concept release — my first ever attempt at a Python program.
 
 [GPLv3 License]
 
@@ -319,7 +395,7 @@ For the developers' and authors' protection, the GPL clearly explains that there
 
 Some devices are designed to deny users access to install or run modified versions of the software inside them, although the manufacturer can do so. This is fundamentally incompatible with the aim of protecting users' freedom to change the software. The systematic pattern of such abuse occurs in the area of products for individuals to use, which is precisely where it is most unacceptable. Therefore, we have designed this version of the GPL to prohibit the practice for those products. If such problems arise substantially in other domains, we stand ready to extend this provision to those domains in future versions of the GPL, as needed to protect the freedom of users.
 
-Finally, every program is threatened constantly by software patents. States should not allow patents to restrict development and use of software on general-purpose computers, but in those that do, we wish to avoid the special danger that patents applied to a free program could make it effectively proprietary. To prevent this, the GPL assures that patents cannot be used to render the program non-free.
+Finally, every program is threatened constantly by software patents. States should not allow patents to restrict development and use of software on general-purpose computers, but in those that do, we wish to avoid the special danger that patents applied to the free program could make it effectively proprietary. To prevent this, the GPL assures that patents cannot be used to render the program non-free.
 
 The precise terms and conditions for copying, distribution and modification follow.
 
@@ -346,7 +422,7 @@ The “source code” for a work means the preferred form of the work for making
 
 A “Standard Interface” means an interface that either is an official standard defined by a recognized standards body, or, in the case of interfaces specified for a particular programming language, one that is widely used among developers working in that language.
 
-The “System Libraries” of an executable work include anything, other than the work as a whole, that (a) is included in the normal form of packaging a Major Component, but which is not part of that Major Component, and (b) serves only to enable use of the work with that Major Component, or to implement a Standard Interface for which an implementation is available to the public in source code form. A “Major Component”, in this context, means a major essential component (kernel, window system, and so on) of the specific operating system (if any) on which the executable work runs, or a compiler used to produce the work, or an object code interpreter used to run it.
+The “System Libraries” of an executable work include anything, other than the work as a whole, that (a) is included in the normal form of packaging a Major Component, but which are not part of that Major Component, and (b) serves only to enable use of the work with that Major Component, or to implement a Standard Interface for which an implementation is available to the public in source code form. A “Major Component”, in this context, means a major essential component (kernel, window system, and so on) of the specific operating system (if any) on which the executable work runs, or a compiler used to produce the work, or an object code interpreter used to run it.
 
 The “Corresponding Source” for a work in object code form means all the source code needed to generate, install, and (for an executable work) run the object code and to modify the work, including scripts to control those activities. However, it does not include the work's System Libraries, or general-purpose tools or generally available free programs which are used unmodified in performing those activities but which are not part of the work. For example, Corresponding Source includes interface definition files associated with source files for the work, and the source code for shared libraries and dynamically linked subprograms that the work is specifically designed to require, such as by intimate data communication or control flow between those subprograms and other parts of the work.
 

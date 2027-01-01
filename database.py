@@ -1,93 +1,250 @@
-# The Todoist
-# Copyright (C) 2026 Kira Herdman
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# Read the full GPL at https://www.gnu.org/licenses/.
+# Todoist SQLite database layer (GPLv3, Kira Herdman).
 
+from datetime import datetime
 import os
 import sqlite3
 
 from config_utils import (
     MAX_ATTACHMENTS_PER_TASK,
     MAX_ATTACHMENT_BYTES,
+    MENU_MODE_RIBBON,
+    SYSTEM_FOLDERS,
+    TaskRecord,
+    VALID_MENU_MODES,
     VALID_VIEW_MODES,
     VIEW_TREE,
     get_default_icon_for_folder,
-    is_flatpak,
-    normalize_date_str,
+    normalize_db_path,
     parse_display_or_iso_date,
 )
+from theme import normalize_theme_mode
 
-# Supported sort modes and default application preferences.
-VALID_SORT_MODES = ("date", "progress", "priority", "none")
+# Current SQLite schema version recorded in PRAGMA user_version.
+SCHEMA_VERSION = 1
 
+# Default application preferences applied when keys are unset.
 DEFAULT_PREFERENCES = {
     "startup_folder_state": "open",
     "default_folder_view": "All",
     "default_view_mode": VIEW_TREE,
     "default_sort_by": "date",
+    "default_db_dir": "",
+    "theme_mode": "kde",
+    "menu_mode": MENU_MODE_RIBBON,
     "show_startup_alert": True,
+    "hide_general_in_kanban": False,
+    "hide_detail_pane": False,
 }
 
 
 class TodoDatabase:
-    # SQLite persistence layer for folders, tasks, preferences, and attachments.
+    # SQLite persistence layer for tasks, folders, attachments, and preferences.
+
     def __init__(self, db_path):
-        # Initialize database connection metadata without opening the file yet.
-        self.db_path = os.path.abspath(db_path)
+        # Normalize and store the target database path; connection is opened lazily.
+        self.db_path = normalize_db_path(db_path)
         self.conn = None
         self.cursor = None
-        self._journal_mode = "DELETE"
+        self._date_cache = {}
+
+    def _require_cursor(self):
+        if not self.conn or not self.cursor:
+            raise RuntimeError("Database connection is not open.")
+        return self.cursor
+
+    def _parse_due_date_cached(self, date_str):
+        # Cache parsed due dates to avoid repeated strptime calls during sorting and counts.
+        key = date_str or ""
+        if key in self._date_cache:
+            return self._date_cache[key]
+        try:
+            parsed = parse_display_or_iso_date(key)
+        except ValueError:
+            parsed = None
+        if len(self._date_cache) > 4096:
+            self._date_cache.clear()
+        self._date_cache[key] = parsed
+        return parsed
 
     def connect(self):
-        # Open the SQLite database and configure foreign keys and journal mode.
+        # Open SQLite connection with foreign keys and WAL pragmas enabled.
         parent_dir = os.path.dirname(self.db_path)
         if parent_dir:
             os.makedirs(parent_dir, exist_ok=True)
         self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA synchronous = NORMAL")
         self.cursor = self.conn.cursor()
-        self.cursor.execute("PRAGMA foreign_keys = ON")
-        desired_mode = "DELETE" if is_flatpak() else "WAL"
+
+    def close(self):
+        # Close the database connection and clear connection handles.
+        if self.conn:
+            try:
+                self.conn.close()
+            except sqlite3.Error:
+                pass
+            self.conn = None
+            self.cursor = None
+        self._date_cache.clear()
+
+    def checkpoint(self):
+        # Flush pending changes and truncate the WAL file.
+        if not self.conn:
+            return
         try:
-            self.cursor.execute(f"PRAGMA journal_mode = {desired_mode}")
-            row = self.cursor.fetchone()
-            self._journal_mode = str(row[0]).upper() if row and row[0] else desired_mode
-        except sqlite3.DatabaseError:
-            self._journal_mode = "DELETE"
-        self.cursor.execute("PRAGMA synchronous = NORMAL")
+            self.conn.commit()
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
+
+    def get_schema_version(self):
+        # Return the SQLite PRAGMA user_version integer for this database.
+        if not self.conn:
+            return 0
+        row = self.conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row else 0
+
+    def get_auto_vacuum_mode(self):
+        # Return 0 (NONE), 1 (FULL), or 2 (INCREMENTAL).
+        if not self.conn:
+            return 0
+        row = self.conn.execute("PRAGMA auto_vacuum").fetchone()
+        return int(row[0]) if row else 0
+
+    def configure_auto_vacuum(self, mode="INCREMENTAL", vacuum_if_changed=False):
+        # Set auto_vacuum mode (NONE, FULL, or INCREMENTAL).
+        if not self.conn:
+            return False
+        norm = (mode or "INCREMENTAL").strip().upper()
+        if norm not in ("NONE", "FULL", "INCREMENTAL"):
+            raise ValueError(f"Unsupported auto_vacuum mode: {mode}")
+        target_code = {"NONE": 0, "FULL": 1, "INCREMENTAL": 2}[norm]
+        if self.get_auto_vacuum_mode() == target_code:
+            return False
+        self.conn.commit()
+        self.conn.execute(f"PRAGMA auto_vacuum = {norm}")
+        if vacuum_if_changed:
+            self.vacuum()
+        return True
+
+    def incremental_vacuum(self, pages=None):
+        # Reclaim free pages when auto_vacuum is INCREMENTAL.
+        if not self.conn:
+            return
+        if self.get_auto_vacuum_mode() != 2:
+            return
+        self.conn.commit()
+        if pages is None:
+            self.conn.execute("PRAGMA incremental_vacuum")
+        else:
+            self.conn.execute(f"PRAGMA incremental_vacuum({max(1, int(pages))})")
+
+    def vacuum(self):
+        # Commit any pending work, rebuild the DB to purge deleted pages, and checkpoint WAL.
+        if not self.conn:
+            return
+        self.conn.commit()
+        prev_isolation = self.conn.isolation_level
+        try:
+            self.conn.isolation_level = None
+            self.conn.execute("VACUUM")
+        finally:
+            self.conn.isolation_level = prev_isolation
+        self.checkpoint()
+
+    def cleanup_and_close(self):
+        # Checkpoint the WAL before closing the connection.
+        self.checkpoint()
+        self.close()
+
+    def save_to(self, dest_path):
+        # Back up the live database to a destination file after checkpointing.
+        if not self.conn:
+            raise RuntimeError("Database connection is not open.")
+        abs_dest = normalize_db_path(dest_path)
+        if os.path.abspath(abs_dest) == os.path.abspath(self.db_path):
+            raise ValueError("Destination database path must differ from the active database.")
+        parent_dir = os.path.dirname(abs_dest)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        self.checkpoint()
+        dest_conn = sqlite3.connect(abs_dest)
+        try:
+            self.conn.backup(dest_conn)
+            dest_conn.commit()
+        finally:
+            dest_conn.close()
+        return abs_dest
 
     def initialize(self):
-        # Create tables, run schema/date migrations, and seed defaults.
-        if not self.conn or not self.cursor:
+        # Ensure schema, migrations, and default seed data are in place.
+        if not self.conn:
             self.connect()
+        self._create_tables()
+        self._migrate_schema()
+        self._seed_defaults()
+        self.conn.commit()
 
-        self.cursor.executescript(
+    def _create_tables(self):
+        # Create core tables and indexes if they do not already exist.
+        cur = self._require_cursor()
+        cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS folder_states (folder_name TEXT PRIMARY KEY, is_open INTEGER NOT NULL DEFAULT 1);
-            CREATE TABLE IF NOT EXISTS folder_icons (folder_name TEXT PRIMARY KEY, icon TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 description TEXT NOT NULL,
-                progress INTEGER NOT NULL DEFAULT 0,
-                priority TEXT NOT NULL DEFAULT 'Medium',
+                progress INTEGER DEFAULT 0,
+                priority TEXT DEFAULT 'Medium',
                 due_date TEXT NOT NULL,
-                completed INTEGER NOT NULL DEFAULT 0,
-                folder TEXT NOT NULL DEFAULT 'General',
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                more_info TEXT NOT NULL DEFAULT ''
-            );
+                completed INTEGER DEFAULT 0,
+                folder TEXT DEFAULT 'General',
+                sort_order INTEGER DEFAULT 0,
+                more_info TEXT DEFAULT ''
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folders (
+                name TEXT PRIMARY KEY
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_states (
+                folder_name TEXT PRIMARY KEY,
+                is_open INTEGER DEFAULT 1
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_icons (
+                folder_name TEXT PRIMARY KEY,
+                icon TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_order (
+                folder_name TEXT PRIMARY KEY,
+                sort_order INTEGER NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS preferences (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
             CREATE TABLE IF NOT EXISTS task_attachments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id INTEGER NOT NULL,
@@ -95,239 +252,363 @@ class TodoDatabase:
                 file_size INTEGER NOT NULL,
                 file_data BLOB NOT NULL,
                 FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_tasks_folder_order ON tasks(folder, sort_order, id);
-            CREATE INDEX IF NOT EXISTS idx_attachments_task_id ON task_attachments(task_id);
+            )
             """
         )
-        self._ensure_task_columns()
-        self._ensure_default_folders()
-        self._ensure_default_preferences()
-        self.migrate_dates_to_dd_mm_yyyy()
-        self.conn.commit()
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_tasks_folder ON tasks(folder)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_tasks_completed ON tasks(completed)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_attachments_task_id ON task_attachments(task_id)")
 
-    def _upsert_kv(self, table, key_col, val_col, rows):
-        # Insert or update key/value rows using SQLite ON CONFLICT.
-        self.cursor.executemany(
-            f"""
-            INSERT INTO {table} ({key_col}, {val_col}) VALUES (?, ?)
-            ON CONFLICT({key_col}) DO UPDATE SET {val_col} = excluded.{val_col}
-            """,
-            rows,
+    def _migrate_schema(self):
+        # Add columns introduced after the initial tasks table schema and stamp user_version.
+        cur = self._require_cursor()
+        version = self.get_schema_version()
+
+        cur.execute("PRAGMA table_info(tasks)")
+        cols = {row[1] for row in cur.fetchall()}
+        if "sort_order" not in cols:
+            cur.execute("ALTER TABLE tasks ADD COLUMN sort_order INTEGER DEFAULT 0")
+            cur.execute("UPDATE tasks SET sort_order = id WHERE sort_order = 0 OR sort_order IS NULL")
+        if "more_info" not in cols:
+            cur.execute("ALTER TABLE tasks ADD COLUMN more_info TEXT DEFAULT ''")
+
+        if version < SCHEMA_VERSION:
+            cur.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _seed_defaults(self):
+        # Seed built-in folders, collapse states, icons, and ordering.
+        cur = self._require_cursor()
+        for fname in ("General", "Complete"):
+            cur.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (fname,))
+            default_open = 0 if fname == "Complete" else 1
+            cur.execute(
+                "INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+                (fname, default_open),
+            )
+            cur.execute(
+                "INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+                (f"tree::{fname}", default_open),
+            )
+            icon = get_default_icon_for_folder(fname)
+            cur.execute("INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)", (fname, icon))
+        for key, default_open in (
+            ("agenda::overdue", 1),
+            ("agenda::due_soon", 1),
+            ("agenda::normal", 1),
+            ("agenda::completed", 0),
+        ):
+            cur.execute(
+                "INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+                (key, default_open),
+            )
+        for idx, fname in enumerate(("General", "Complete"), start=1):
+            cur.execute("INSERT OR IGNORE INTO folder_order (folder_name, sort_order) VALUES (?, ?)", (fname, idx))
+
+    def load_folders(self):
+        # Return folder names with General first, Complete last, and custom folders sorted.
+        cur = self._require_cursor()
+        cur.execute("SELECT name FROM folders")
+        names = {row[0] for row in cur.fetchall() if row[0]}
+        cur.execute("SELECT DISTINCT folder FROM tasks WHERE folder IS NOT NULL AND folder != ''")
+        names.update(row[0] for row in cur.fetchall() if row[0])
+        names.update(("General", "Complete"))
+        ordered = ["General"]
+        ordered.extend(sorted(n for n in names if n not in SYSTEM_FOLDERS))
+        ordered.append("Complete")
+        return ordered
+
+    def load_folder_icons(self):
+        # Load folder icon mappings, falling back to defaults for system folders.
+        cur = self._require_cursor()
+        cur.execute("SELECT folder_name, icon FROM folder_icons")
+        icons = {row[0]: row[1] for row in cur.fetchall() if row[0] and row[1]}
+        for fname in ("General", "Complete"):
+            icons.setdefault(fname, get_default_icon_for_folder(fname))
+        return icons
+
+    def set_folder_icon(self, folder_name, icon):
+        # Persist a custom icon for a folder and return the resolved icon value.
+        cur = self._require_cursor()
+        resolved = (icon or "").strip() or get_default_icon_for_folder(folder_name)
+        cur.execute(
+            "INSERT OR REPLACE INTO folder_icons (folder_name, icon) VALUES (?, ?)",
+            (folder_name, resolved),
+        )
+        return resolved
+
+    def ensure_folder(self, folder_name, icon=None):
+        # Create metadata entries for a folder if missing and return its normalized name.
+        cur = self._require_cursor()
+        name = (folder_name or "General").strip() or "General"
+        cur.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (name,))
+        default_open = 0 if name == "Complete" else 1
+        cur.execute(
+            "INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+            (name, default_open),
+        )
+        cur.execute(
+            "INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+            (f"tree::{name}", default_open),
+        )
+        resolved_icon = icon or get_default_icon_for_folder(name)
+        cur.execute("INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)", (name, resolved_icon))
+        return name
+
+    def load_folder_states(self):
+        # Return a mapping of folder/view group keys to their expanded/collapsed boolean state.
+        cur = self._require_cursor()
+        cur.execute("SELECT folder_name, is_open FROM folder_states")
+        return {row[0]: bool(row[1]) for row in cur.fetchall()}
+
+    def upsert_folder_state(self, folder_name, is_open):
+        # Save whether a folder or view group is expanded or collapsed.
+        cur = self._require_cursor()
+        cur.execute(
+            "INSERT OR REPLACE INTO folder_states (folder_name, is_open) VALUES (?, ?)",
+            (folder_name, 1 if is_open else 0),
         )
 
-    def _ensure_task_columns(self):
-        # Add optional columns introduced after the initial tasks schema.
-        self.cursor.execute("PRAGMA table_info(tasks)")
-        cols = {row["name"] for row in self.cursor.fetchall()}
-        if "more_info" not in cols:
-            self.cursor.execute("ALTER TABLE tasks ADD COLUMN more_info TEXT NOT NULL DEFAULT ''")
-        if "sort_order" not in cols:
-            self.cursor.execute("ALTER TABLE tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+    def load_folder_order(self):
+        # Return persisted folder names in display order, keeping Complete last.
+        cur = self._require_cursor()
+        cur.execute("SELECT folder_name FROM folder_order ORDER BY sort_order ASC, folder_name ASC")
+        rows = [row[0] for row in cur.fetchall() if row[0]]
+        if "Complete" in rows:
+            rows = [n for n in rows if n != "Complete"] + ["Complete"]
+        return rows
 
-    def _ensure_default_folders(self):
-        # Seed built-in General and Complete folders along with states and icons.
-        for fname in ("General", "Complete"):
-            self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (fname,))
-            self.cursor.execute("INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, 1)", (fname,))
-            self.cursor.execute(
-                "INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)",
-                (fname, get_default_icon_for_folder(fname)),
-            )
-
-    def _ensure_default_preferences(self):
-        # Seed default preference rows if absent.
-        for key, val in DEFAULT_PREFERENCES.items():
-            serialized = ("1" if val else "0") if isinstance(val, bool) else str(val)
-            self.cursor.execute("INSERT OR IGNORE INTO preferences (key, value) VALUES (?, ?)", (key, serialized))
-
-    def migrate_dates_to_dd_mm_yyyy(self):
-        # Normalize stored task due dates to DD-MM-YYYY format.
-        self.cursor.execute("SELECT id, due_date FROM tasks")
-        updates = []
-        for row in self.cursor.fetchall():
-            raw = row["due_date"]
-            if not raw:
-                continue
-            try:
-                normalized = normalize_date_str(raw)
-            except ValueError:
-                continue
-            if normalized != raw:
-                updates.append((normalized, row["id"]))
-        if updates:
-            self.cursor.executemany("UPDATE tasks SET due_date = ? WHERE id = ?", updates)
+    def save_folder_order(self, ordered_names):
+        # Replace stored folder order with the given sequence, keeping Complete last.
+        cur = self._require_cursor()
+        filtered = [n for n in ordered_names if n != "Complete"]
+        if "Complete" in ordered_names:
+            filtered.append("Complete")
+        cur.execute("DELETE FROM folder_order")
+        rows = [(name, idx) for idx, name in enumerate(filtered, start=1)]
+        if rows:
+            cur.executemany("INSERT INTO folder_order (folder_name, sort_order) VALUES (?, ?)", rows)
+        self.conn.commit()
 
     def load_preferences(self):
-        # Load preferences from SQLite with validation and defaults.
+        # Load validated preferences merged onto DEFAULT_PREFERENCES.
+        cur = self._require_cursor()
         prefs = dict(DEFAULT_PREFERENCES)
-        self.cursor.execute("SELECT key, value FROM preferences")
-        for row in self.cursor.fetchall():
-            key, val = row["key"], row["value"]
-            if key == "show_startup_alert":
-                prefs[key] = str(val).strip().lower() in ("1", "true", "yes", "on")
-            elif key == "startup_folder_state":
-                prefs[key] = val if val in ("open", "closed", "remember") else "open"
-            elif key == "default_view_mode":
-                prefs[key] = val if val in VALID_VIEW_MODES else VIEW_TREE
-            elif key == "default_sort_by":
-                prefs[key] = val if val in VALID_SORT_MODES else "date"
+        cur.execute("SELECT key, value FROM preferences")
+        for key, val in cur.fetchall():
+            if key == "startup_folder_state" and val in ("open", "closed", "remember"):
+                prefs[key] = val
             elif key == "default_folder_view":
                 prefs[key] = val or "All"
+            elif key == "default_view_mode" and val in VALID_VIEW_MODES:
+                prefs[key] = val
+            elif key == "default_sort_by" and val in ("date", "progress", "priority", "none"):
+                prefs[key] = val
+            elif key == "default_db_dir":
+                prefs[key] = (val or "").strip()
+            elif key == "theme_mode" and val:
+                prefs[key] = normalize_theme_mode(val)
+            elif key == "menu_mode" and val in VALID_MENU_MODES:
+                prefs[key] = val
+            elif key == "show_startup_alert":
+                prefs[key] = str(val).lower() in ("1", "true", "yes")
+            elif key == "hide_general_in_kanban":
+                prefs[key] = str(val).lower() in ("1", "true", "yes")
+            elif key == "hide_detail_pane":
+                prefs[key] = str(val).lower() in ("1", "true", "yes")
         return prefs
 
     def save_preferences(self, prefs):
-        # Persist preference values to SQLite.
-        merged = dict(DEFAULT_PREFERENCES)
-        merged.update(prefs or {})
-        view_mode = merged.get("default_view_mode")
-        rows = [
-            ("startup_folder_state", merged["startup_folder_state"] if merged["startup_folder_state"] in ("open", "closed", "remember") else "open"),
-            ("default_folder_view", merged.get("default_folder_view") or "All"),
-            ("default_view_mode", view_mode if view_mode in VALID_VIEW_MODES else VIEW_TREE),
-            ("default_sort_by", merged["default_sort_by"] if merged["default_sort_by"] in VALID_SORT_MODES else "date"),
-            ("show_startup_alert", "1" if merged.get("show_startup_alert", True) else "0"),
+        # Persist preference values, normalizing invalid view/menu modes to defaults.
+        cur = self._require_cursor()
+        view_mode = prefs.get("default_view_mode", VIEW_TREE)
+        if view_mode not in VALID_VIEW_MODES:
+            view_mode = VIEW_TREE
+        menu_mode = prefs.get("menu_mode", MENU_MODE_RIBBON)
+        if menu_mode not in VALID_MENU_MODES:
+            menu_mode = MENU_MODE_RIBBON
+        theme_mode = normalize_theme_mode(prefs.get("theme_mode", "kde"))
+        entries = [
+            ("startup_folder_state", prefs.get("startup_folder_state", "open")),
+            ("default_folder_view", prefs.get("default_folder_view", "All")),
+            ("default_view_mode", view_mode),
+            ("default_sort_by", prefs.get("default_sort_by", "date")),
+            ("default_db_dir", (prefs.get("default_db_dir") or "").strip()),
+            ("theme_mode", theme_mode),
+            ("menu_mode", menu_mode),
+            ("show_startup_alert", "1" if prefs.get("show_startup_alert", True) else "0"),
+            ("hide_general_in_kanban", "1" if prefs.get("hide_general_in_kanban", False) else "0"),
+            ("hide_detail_pane", "1" if prefs.get("hide_detail_pane", False) else "0"),
         ]
-        self._upsert_kv("preferences", "key", "value", rows)
+        cur.executemany("INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)", entries)
         self.conn.commit()
 
-    def load_folders(self):
-        # Return folder names ordered with General first, custom sorted, and Complete last.
-        self.cursor.execute("SELECT name FROM folders")
-        names = [row["name"] for row in self.cursor.fetchall() if row["name"]]
-        ordered = ["General"] if "General" in names else []
-        ordered.extend(sorted(n for n in names if n not in ("General", "Complete")))
-        if "Complete" in names or not ordered:
-            ordered.append("Complete")
-        return ordered
-
-    def ensure_folder(self, name, icon=None):
-        # Create a folder and its default state/icon entries if missing.
-        clean = (name or "").strip()
-        if not clean:
-            return "General"
-        chosen_icon = icon or get_default_icon_for_folder(clean)
-        self.cursor.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (clean,))
-        self.cursor.execute("INSERT OR IGNORE INTO folder_states (folder_name, is_open) VALUES (?, 1)", (clean,))
-        self.cursor.execute("INSERT OR IGNORE INTO folder_icons (folder_name, icon) VALUES (?, ?)", (clean, chosen_icon))
-        self.conn.commit()
-        return clean
-
-    def load_folder_icons(self):
-        # Load mapping of folder names to icon strings.
-        self.cursor.execute("SELECT folder_name, icon FROM folder_icons")
-        return {row["folder_name"]: row["icon"] for row in self.cursor.fetchall() if row["folder_name"] and row["icon"]}
-
-    def set_folder_icon(self, folder_name, icon):
-        # Persist a folder's icon and return the stored value.
-        chosen_icon = (icon or "").strip() or get_default_icon_for_folder(folder_name)
-        self._upsert_kv("folder_icons", "folder_name", "icon", [(folder_name, chosen_icon)])
-        self.conn.commit()
-        return chosen_icon
-
-    def load_folder_states(self):
-        # Load expanded/collapsed folder states as booleans.
-        self.cursor.execute("SELECT folder_name, is_open FROM folder_states")
-        return {row["folder_name"]: bool(row["is_open"]) for row in self.cursor.fetchall()}
-
-    def upsert_folder_state(self, folder_name, is_open):
-        # Update a folder's open state in the current transaction.
-        if self.cursor:
-            self._upsert_kv("folder_states", "folder_name", "is_open", [(folder_name, 1 if is_open else 0)])
-
-    def load_tasks(self, folder="All", search=None, sort_by="date"):
-        # Query tasks with optional folder/search filters and sort them in Python.
-        clauses, params = [], []
-        if folder and folder != "All":
-            clauses.append("folder = ?")
-            params.append(folder)
-        if search:
-            like = f"%{search.strip()}%"
-            clauses.append("(description LIKE ? OR more_info LIKE ? OR folder LIKE ?)")
-            params.extend([like, like, like])
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        self.cursor.execute(
-            f"SELECT id, description, progress, priority, due_date, completed, folder, sort_order, more_info FROM tasks {where_sql}",
-            params,
+    def load_tasks(self, active_folder="All", active_search=None, sort_by="date"):
+        # Query tasks with optional folder/search filters and apply requested sorting.
+        cur = self._require_cursor()
+        query = (
+            "SELECT id, description, progress, priority, due_date, completed, folder, sort_order, more_info "
+            "FROM tasks WHERE 1=1"
         )
-        rows = [tuple(r) for r in self.cursor.fetchall()]
-        priority_rank = {"high": 0, "medium": 1, "low": 2}
+        params = []
+        if active_folder and active_folder != "All":
+            query += " AND folder = ?"
+            params.append(active_folder)
+        if active_search:
+            like = f"%{active_search}%"
+            query += " AND (description LIKE ? OR folder LIKE ? OR priority LIKE ? OR more_info LIKE ?)"
+            params.extend((like, like, like, like))
 
-        def date_key(r):
-            # Sort valid dates by ordinal and push unparseable dates to the end.
-            try:
-                return (0, parse_display_or_iso_date(r[4]).toordinal())
-            except Exception:
-                return (1, 0)
+        if sort_by == "none":
+            query += " ORDER BY sort_order ASC, id ASC"
+        cur.execute(query, params)
+        rows = cur.fetchall()
 
-        sort_keys = {
-            "none": lambda r: (r[5], int(r[7] or 0), r[0]),
-            "progress": lambda r: (r[5], -int(r[2] or 0), priority_rank.get(str(r[3]).lower(), 1), r[7], r[0]),
-            "priority": lambda r: (r[5], priority_rank.get(str(r[3]).lower(), 1), r[7], r[0]),
-            "date": lambda r: (r[5], date_key(r), priority_rank.get(str(r[3]).lower(), 1), r[0]),
-        }
-        rows.sort(key=sort_keys.get(sort_by, sort_keys["date"]))
+        if sort_by == "progress":
+            return sorted(rows, key=lambda r: (int(r[2] or 0), int(r[7] or 0), int(r[0] or 0)))
+        if sort_by == "priority":
+            prio_rank = {"high": 0, "medium": 1, "low": 2}
+            return sorted(rows, key=lambda r: (prio_rank.get(str(r[3] or "medium").lower(), 1), int(r[7] or 0), int(r[0] or 0)))
+        if sort_by == "date":
+            # Place unparseable dates after valid due dates while preserving sort_order.
+            max_date = datetime.max.date()
+
+            def _date_key(r):
+                parsed = self._parse_due_date_cached(r[4])
+                if parsed is not None:
+                    return (0, parsed, int(r[7] or 0), int(r[0] or 0))
+                return (1, max_date, int(r[7] or 0), int(r[0] or 0))
+
+            return sorted(rows, key=_date_key)
         return rows
 
     def get_attachment_counts(self):
-        # Return a mapping of task_id to attachment count.
-        self.cursor.execute("SELECT task_id, COUNT(*) AS cnt FROM task_attachments GROUP BY task_id")
-        return {int(row["task_id"]): int(row["cnt"]) for row in self.cursor.fetchall()}
+        # Return a mapping of task IDs to their attachment counts.
+        cur = self._require_cursor()
+        cur.execute("SELECT task_id, COUNT(*) FROM task_attachments GROUP BY task_id")
+        return {row[0]: row[1] for row in cur.fetchall()}
 
-    def load_attachments(self, task_id):
-        # Load all binary attachments belonging to a task.
-        self.cursor.execute(
-            "SELECT id, filename, file_size, file_data FROM task_attachments WHERE task_id = ? ORDER BY id ASC",
-            (int(task_id),),
+    def load_attachment_meta(self, task_id):
+        # Load attachment metadata (id, filename, file_size) without materializing BLOB payloads.
+        cur = self._require_cursor()
+        cur.execute(
+            "SELECT id, filename, file_size FROM task_attachments WHERE task_id = ? ORDER BY id ASC",
+            (task_id,),
         )
         return [
-            {"id": row["id"], "filename": row["filename"], "file_size": int(row["file_size"]), "file_data": bytes(row["file_data"])}
-            for row in self.cursor.fetchall()
+            {"id": row[0], "filename": row[1], "file_size": row[2]}
+            for row in cur.fetchall()
         ]
 
-    def save_attachments(self, task_id, attachments):
-        # Replace a task's attachments after validating count and size limits.
-        tid = int(task_id)
-        self.cursor.execute("SELECT 1 FROM tasks WHERE id = ?", (tid,))
-        if not self.cursor.fetchone():
-            raise ValueError(f"Cannot save attachments: task {tid} does not exist.")
+    def load_attachment_data(self, attachment_id):
+        # Lazily fetch binary payload bytes for a single stored attachment.
+        cur = self._require_cursor()
+        cur.execute("SELECT file_data FROM task_attachments WHERE id = ?", (attachment_id,))
+        row = cur.fetchone()
+        return bytes(row[0]) if row and row[0] is not None else b""
 
-        trimmed = list(attachments or [])[:MAX_ATTACHMENTS_PER_TASK]
-        self.cursor.execute("DELETE FROM task_attachments WHERE task_id = ?", (tid,))
+    def load_attachments(self, task_id):
+        # Load all attachments for a task with binary payloads materialized as bytes.
+        cur = self._require_cursor()
+        cur.execute(
+            "SELECT id, filename, file_size, file_data FROM task_attachments WHERE task_id = ? ORDER BY id ASC",
+            (task_id,),
+        )
+        return [
+            {"id": row[0], "filename": row[1], "file_size": row[2], "file_data": bytes(row[3])}
+            for row in cur.fetchall()
+        ]
+
+    def sync_attachments(self, task_id, attachments):
+        # Incrementally sync task attachments: delete removed rows, insert new ones, keep existing BLOBs untouched.
+        cur = self._require_cursor()
+        items = list(attachments or [])[:MAX_ATTACHMENTS_PER_TASK]
+        kept_ids = []
+        for att in items:
+            raw_id = att.get("id")
+            if raw_id is None:
+                continue
+            try:
+                kept_ids.append(int(raw_id))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid attachment id: {raw_id!r}") from exc
+
+        if kept_ids:
+            placeholders = ",".join("?" for _ in kept_ids)
+            cur.execute(
+                f"DELETE FROM task_attachments WHERE task_id = ? AND id NOT IN ({placeholders})",
+                [task_id, *kept_ids],
+            )
+        else:
+            cur.execute("DELETE FROM task_attachments WHERE task_id = ?", (task_id,))
 
         rows = []
-        for att in trimmed:
-            data = bytes(att.get("file_data") or b"")
+        for att in items:
+            if att.get("id") is not None:
+                continue
+            filename = att.get("filename")
+            if not filename:
+                raise ValueError("Attachment is missing a filename.")
+            raw_data = att.get("file_data")
+            if raw_data is None:
+                raise ValueError(f"Attachment '{filename}' is missing file data.")
+            data = bytes(raw_data)
             if len(data) > MAX_ATTACHMENT_BYTES:
-                raise ValueError(f"Attachment '{att.get('filename', 'file')}' exceeds maximum size.")
-            filename = os.path.basename(str(att.get("filename") or "attachment.bin"))
-            rows.append((tid, filename, len(data), sqlite3.Binary(data)))
-
+                raise ValueError(f"Attachment '{filename}' exceeds maximum allowed size.")
+            rows.append((task_id, filename, len(data), sqlite3.Binary(data)))
         if rows:
-            self.cursor.executemany(
+            cur.executemany(
                 "INSERT INTO task_attachments (task_id, filename, file_size, file_data) VALUES (?, ?, ?, ?)",
                 rows,
             )
 
-    def close(self):
-        # Close the SQLite connection and clear connection references.
-        if self.conn:
-            try:
-                self.conn.close()
-            except sqlite3.Error:
-                pass
-            finally:
-                self.conn = None
-                self.cursor = None
+    def save_attachments(self, task_id, attachments):
+        # Replace a task's attachments after enforcing count and byte-size limits.
+        cur = self._require_cursor()
+        items = list(attachments or [])[:MAX_ATTACHMENTS_PER_TASK]
+        cur.execute("DELETE FROM task_attachments WHERE task_id = ?", (task_id,))
+        rows = []
+        for att in items:
+            filename = att.get("filename")
+            if not filename:
+                raise ValueError("Attachment is missing a filename.")
+            raw_data = att.get("file_data")
+            if raw_data is None:
+                raise ValueError(f"Attachment '{filename}' is missing file data.")
+            data = bytes(raw_data)
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                raise ValueError(f"Attachment '{filename}' exceeds maximum allowed size.")
+            rows.append((task_id, filename, len(data), sqlite3.Binary(data)))
+        if rows:
+            cur.executemany(
+                "INSERT INTO task_attachments (task_id, filename, file_size, file_data) VALUES (?, ?, ?, ?)",
+                rows,
+            )
 
-    def cleanup_and_close(self):
-        # Commit pending writes, truncate WAL if active, and close the database.
-        if self.conn and self.cursor:
-            try:
-                self.conn.commit()
-                if self._journal_mode == "WAL":
-                    self.cursor.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error:
-                pass
-        self.close()
+    def get_status_counts(self, cached_tasks=None):
+        # Compute total, due-soon (<=7 days), and overdue counts for incomplete tasks.
+        if cached_tasks is not None:
+            rows = [
+                (r.due_date, r.completed) if isinstance(r, TaskRecord) else (r[4], r[5])
+                for r in cached_tasks
+            ]
+        else:
+            cur = self._require_cursor()
+            cur.execute("SELECT due_date, completed FROM tasks")
+            rows = cur.fetchall()
+
+        today = datetime.now().date()
+        total = len(rows)
+        due_soon = 0
+        overdue = 0
+        for due_str, completed in rows:
+            if completed == 1:
+                continue
+            due_dt = self._parse_due_date_cached(due_str)
+            if due_dt is None:
+                continue
+            days_left = (due_dt - today).days
+            if days_left < 0:
+                overdue += 1
+            elif days_left <= 7:
+                due_soon += 1
+        return total, due_soon, overdue
