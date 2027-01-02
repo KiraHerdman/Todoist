@@ -1,7 +1,7 @@
 # The Todoist - Changelog.
 V3.0.4
 
-- Bug fix - App can crash when chaning the menu from Ribbon to Classic to Ribbon to many times.
+- Bug fix - App can crash when changing the menu from Ribbon to Classic to Ribbon to many times.
 
 V3.0.3
 
