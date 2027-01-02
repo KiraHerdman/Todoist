@@ -16,7 +16,7 @@ import tkinter as tk
 
 # Application metadata and default paths.
 APP_NAME = "The Todoist"
-APP_VERSION = "3.0.3"
+APP_VERSION = "3.0.4"
 APP_TITLE_FULL = f"{APP_NAME} V{APP_VERSION}"
 FLATPAK_APP_ID = "io.github.KiraHerdman.Todoist"
 LEGACY_FLATPAK_APP_ID = "io.github.todoist.Todoist"

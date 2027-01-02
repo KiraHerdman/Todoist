@@ -114,6 +114,7 @@ class TodoApp:
 
         self._temp_files = []
         self._closing = False
+        self._rebuilding_menu = False
         self._rendering_tree = False
         self._detail_note_after_id = None
         self._detail_note_task_id = None
@@ -621,45 +622,95 @@ class TodoApp:
             "about": self._show_about,
         }
 
-    def _rebuild_menu_chrome(self):
-        for child in self.menu_host.winfo_children():
-            child.destroy()
-        self.classic_menubar = None
-        self.ribbon_bar = None
+    def _prepare_bar_for_destroy(self, bar):
+        if bar is None:
+            return
+        try:
+            setattr(bar, "_destroyed", True)
+        except Exception:
+            pass
+        for method_name in ("_cancel_timers", "_unbind_outside_click", "_destroy_popup_only"):
+            fn = getattr(bar, method_name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except tk.TclError:
+                    pass
 
-        if self.menu_mode == MENU_MODE_CLASSIC:
-            self.classic_menubar = ClassicMenuBar(
-                self.menu_host,
-                self.theme,
-                self._menu_specs(),
-                on_switch_to_ribbon=lambda: self._set_menu_mode(MENU_MODE_RIBBON),
-            )
-            self.classic_menubar.pack(fill=tk.X)
-        else:
-            self.ribbon_bar = RibbonMenuBar(
-                self.menu_host,
-                self.theme,
-                self._ribbon_actions(),
-                on_switch_to_classic=lambda: self._set_menu_mode(MENU_MODE_CLASSIC),
-            )
-            self.ribbon_bar.pack(fill=tk.X)
+    def _rebuild_menu_chrome(self):
+        if self._closing or self._rebuilding_menu:
+            return
+        if not hasattr(self, "menu_host"):
+            return
+        try:
+            if not self.menu_host.winfo_exists():
+                return
+        except tk.TclError:
+            return
+
+        self._rebuilding_menu = True
+        try:
+            self._prepare_bar_for_destroy(self.classic_menubar)
+            self._prepare_bar_for_destroy(self.ribbon_bar)
+
+            for child in list(self.menu_host.winfo_children()):
+                try:
+                    if child.winfo_exists():
+                        child.destroy()
+                except tk.TclError:
+                    pass
+
+            self.classic_menubar = None
+            self.ribbon_bar = None
+
+            if self._closing:
+                return
+
+            if self.menu_mode == MENU_MODE_CLASSIC:
+                self.classic_menubar = ClassicMenuBar(
+                    self.menu_host,
+                    self.theme,
+                    self._menu_specs(),
+                    on_switch_to_ribbon=lambda: self._set_menu_mode(MENU_MODE_RIBBON),
+                )
+                self.classic_menubar.pack(fill=tk.X)
+            else:
+                self.ribbon_bar = RibbonMenuBar(
+                    self.menu_host,
+                    self.theme,
+                    self._ribbon_actions(),
+                    on_switch_to_classic=lambda: self._set_menu_mode(MENU_MODE_CLASSIC),
+                )
+                self.ribbon_bar.pack(fill=tk.X)
+        finally:
+            self._rebuilding_menu = False
 
     def _set_menu_mode(self, mode):
+        if self._closing or self._rebuilding_menu:
+            return
         if mode not in VALID_MENU_MODES:
             mode = MENU_MODE_RIBBON
         if mode == self.menu_mode and (self.ribbon_bar or self.classic_menubar):
             return
         self.menu_mode = mode
         self.prefs["menu_mode"] = mode
-        save_local_config(menu_mode=mode)
-        if self.db and self.db.conn:
-            db_prefs = self.db.load_preferences()
-            db_prefs["menu_mode"] = mode
-            self.db.save_preferences(db_prefs)
+        try:
+            save_local_config(menu_mode=mode)
+        except Exception:
+            pass
+        if self.db and self.db.conn and getattr(self.db, "cursor", None):
+            try:
+                db_prefs = self.db.load_preferences()
+                db_prefs["menu_mode"] = mode
+                self.db.save_preferences(db_prefs)
+            except Exception:
+                pass
         self._rebuild_menu_chrome()
         self._apply_theme()
 
     def _apply_theme(self):
+        if self._closing:
+            return
         self.theme = get_theme_palette(self.theme_mode)
         apply_ttk_theme(self.root, self.theme_mode)
         try:
@@ -698,10 +749,18 @@ class TodoApp:
         except tk.TclError:
             pass
 
-        if self.classic_menubar is not None:
-            self.classic_menubar.apply_theme(self.theme)
-        if self.ribbon_bar is not None:
-            self.ribbon_bar.apply_theme(self.theme)
+        if self.classic_menubar is not None and not getattr(self.classic_menubar, "_destroyed", False):
+            try:
+                if self.classic_menubar.winfo_exists():
+                    self.classic_menubar.apply_theme(self.theme)
+            except tk.TclError:
+                pass
+        if self.ribbon_bar is not None and not getattr(self.ribbon_bar, "_destroyed", False):
+            try:
+                if self.ribbon_bar.winfo_exists():
+                    self.ribbon_bar.apply_theme(self.theme)
+            except tk.TclError:
+                pass
 
         sig = (
             self.theme.get("mode"),
@@ -1518,6 +1577,8 @@ class TodoApp:
         current["default_db_dir"] = (self.prefs.get("default_db_dir") or "").strip()
 
         def _apply_prefs(new_prefs):
+            if self._closing:
+                return
             merged = {**self.prefs, **new_prefs}
             merged["theme_mode"] = normalize_theme_mode(merged.get("theme_mode", self.theme_mode))
             self.prefs = merged
@@ -1603,7 +1664,6 @@ class TodoApp:
 
     def _flush_and_save_current_db(self):
         self._flush_detail_notes()
-
         self._persist_folder_states_to_db()
 
         if not self.db or not self.db.conn or not self.db_path:
@@ -1945,6 +2005,8 @@ class TodoApp:
 
     def _on_close(self):
         self._closing = True
+        self._prepare_bar_for_destroy(self.classic_menubar)
+        self._prepare_bar_for_destroy(self.ribbon_bar)
         self._dismiss_context_menu()
         self._save_window_geometry()
         self._flush_detail_notes()
